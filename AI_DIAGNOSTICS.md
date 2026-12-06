@@ -1,0 +1,2 @@
+# Runtime diagnostics
+Settings > Testar IA invokes the real JNI model. Initialization checks ABI, native library, free storage and embedded SHA. Model loading and decoding errors are returned instead of simulated responses. The acceptance workflow compiles the Performance model for x86_64 and invokes native inference on an Android emulator through an instrumented test. This is not a substitute for a physical ARM64 device test or a model quality benchmark. Full ARM64 and Performance ARM64 are packaged separately. Debug artifacts are diagnostic, not consumer releases.
