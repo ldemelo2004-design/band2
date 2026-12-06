@@ -31,9 +31,9 @@ static std::string generate(const std::string &path,const std::string &prompt,in
     if(!initialized){llama_backend_init();initialized=true;}
     if(!model||loaded!=path){
         if(model){llama_model_free(model);model=nullptr;}
-        auto mp=llama_model_default_params();mp.n_gpu_layers=0;mp.use_mmap=true;
+        auto mp=llama_model_default_params();mp.n_gpu_layers=0;mp.use_mmap=true;mp.progress_callback=[](float,void *data)->bool{return !abort_decode(data);};mp.progress_callback_user_data=&deadline;
         model=llama_model_load_from_file(path.c_str(),mp);
-        if(!model)throw std::runtime_error("MODEL_LOAD_FAILED: invalid model or insufficient memory");
+        if(!model)throw std::runtime_error(cancelled?"CANCELLED":abort_decode(&deadline)?"TIMEOUT":"MODEL_LOAD_FAILED: invalid model or insufficient memory");
         loaded=path;
     }
     if(abort_decode(&deadline))throw std::runtime_error(cancelled?"CANCELLED":"TIMEOUT");

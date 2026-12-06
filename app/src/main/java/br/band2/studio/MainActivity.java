@@ -29,7 +29,7 @@ public final class MainActivity extends Activity {
     volatile boolean busy=false; boolean recordingNow=false;
     float[] source,beat,wet,mix,backing,reference,mastered; AudioEngine.Analysis analysis;
     AudioEngine.Preset selectedPreset,previousPreset; int variants=1,selected=0; double bpm=120; String style="Emo Trap";
-    File lastSource; int beatId=-1; SeekBar tuning,voiceGain,beatGain; CheckBox useMaster,beatOnly; WaveformView waveform; MusicFeatures.Result features; AudioEngine.Instrumental stems; EditText instruction; Button editPreset,saveProject,loadProject,aiImprove; double tuneStrength=.45; LinearLayout[] pages=new LinearLayout[5]; Button[] nav=new Button[5]; LinearLayout workspace,assetPanel,analysisPanel,createPanel,resultPanel,productionPanel,studioExtras; TextView pageTitle,chatLog,modelStatus; Button sendChat,zeroBleed; volatile boolean destroyed=false; volatile boolean aiRunning=false; String liveReply=""; File originalBeatFile; int currentPage=0; boolean referenceMode=false, pendingBeat=false; ArrayList<String> history=new ArrayList<>(); ArrayList<AudioEngine.Preset> candidates=new ArrayList<>(); float[] previewVoice;
+    File lastSource; int beatId=-1; SeekBar tuning,voiceGain,beatGain; CheckBox useMaster,beatOnly; WaveformView waveform; MusicFeatures.Result features; AudioEngine.Instrumental stems; EditText instruction; Button editPreset,saveProject,loadProject,aiImprove; double tuneStrength=.45; LinearLayout[] pages=new LinearLayout[5]; Button[] nav=new Button[5]; LinearLayout workspace,assetPanel,analysisPanel,createPanel,resultPanel,productionPanel,studioExtras; TextView pageTitle,chatLog,modelStatus; Button sendChat,zeroBleed; volatile boolean destroyed=false; volatile boolean aiRunning=false; boolean preparingPlayback=false; int playbackEpoch=0; String liveReply=""; File originalBeatFile; int currentPage=0; boolean referenceMode=false, pendingBeat=false; ArrayList<String> history=new ArrayList<>(); ArrayList<AudioEngine.Preset> candidates=new ArrayList<>(); float[] previewVoice;
     @Override public void onCreate(Bundle b){
         super.onCreate(b);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);build();
         File f=new File(getFilesDir(),"latest.wav");if(f.isFile()){File original=new File(getFilesDir(),"latest-original-beat");if(beatOnly.isChecked()&&original.isFile())originalBeatFile=original;load(Uri.fromFile(f),false);}
@@ -100,7 +100,7 @@ public final class MainActivity extends Activity {
         playBeat=btn("Instrumental",()->play(beat,"beat"));add(productionPanel,playBeat,3);
         playWet=btn("Vocal tratado",()->play(wet,"vocal"));add(productionPanel,playWet,3);
         playMix=btn("Mix",()->play(mix,"mix"));add(productionPanel,playMix,3);
-        add(productionPanel,btn("Parar",this::stopPlayer),3);add(workspace,productionPanel,12);
+        add(productionPanel,btn("Parar",this::cancelPlayback),3);add(workspace,productionPanel,12);
         studioExtras=panel();heading(studioExtras,"Mixer / produção");tuning=slider(studioExtras,"Correção vocal",45);voiceGain=slider(studioExtras,"Vocal",85);beatGain=slider(studioExtras,"Instrumental",65);
         useMaster=new CheckBox(this);useMaster.setText("Masterização básica");useMaster.setTextColor(Color.WHITE);useMaster.setChecked(true);add(studioExtras,useMaster,4);
         add(studioExtras,btn("Aplicar ajustes",()->{if(selectedPreset!=null)applyPreset(selectedPreset);}),5);
@@ -266,11 +266,13 @@ public final class MainActivity extends Activity {
     }
     void renderPresetVoice(AudioEngine.Preset p){final float[] v=previewVoice,b=source;task("Renderizando vocal de teste…",()->{AudioEngine.Analysis va=AudioEngine.analyze(v);if(features!=null){va.root=features.root;va.minor=features.minor;}float[] w=AudioEngine.process(StudioDSP.tune(v,va,.45),p),m=StudioDSP.mix(w,b,.85,.65);runOnUiThread(()->{wet=w;mix=m;mastered=StudioDSP.master(m);state(false,"Prévia vocal disponível.");});});}
     void stopPlayer(){if(player!=null){try{player.release();}catch(Exception ignored){}player=null;}}
+    void cancelPlayback(){playbackEpoch++;stopPlayer();if(preparingPlayback){preparingPlayback=false;state(false,"Reprodução interrompida.");}else if(!busy)status.setText("Reprodução interrompida.");}
     void play(float[] data,String label){
         if(data==null||busy||recordingNow)return;
+        final int epoch=++playbackEpoch;preparingPlayback=true;
         task("Preparando reprodução…",()->{
-            File f=AudioIO.write(this,"preview",data);
-            runOnUiThread(()->{try{player=new MediaPlayer();player.setDataSource(f.getAbsolutePath());player.setOnPreparedListener(p->{if(destroyed||p!=player)return;p.start();state(false,"Reproduzindo "+label);});player.setOnCompletionListener(p->{if(p==player){stopPlayer();status.setText("Reprodução concluída.");}});player.setOnErrorListener((p,a,b)->{if(p==player){stopPlayer();state(false,"Falha na reprodução: "+a+"/"+b);}return true;});player.prepareAsync();}catch(Exception e){stopPlayer();state(false,"Erro de reprodução: "+e.getMessage());}});
+            File f;try{f=AudioIO.write(this,"preview-"+epoch,data);}catch(Exception e){runOnUiThread(()->{if(epoch==playbackEpoch&&!destroyed){preparingPlayback=false;state(false,"Erro de reprodução: "+e.getMessage());}});return;}
+            runOnUiThread(()->{if(destroyed||epoch!=playbackEpoch){f.delete();return;}try{player=new MediaPlayer();player.setDataSource(f.getAbsolutePath());f.delete();player.setOnPreparedListener(p->{if(destroyed||p!=player||epoch!=playbackEpoch)return;try{p.start();preparingPlayback=false;state(false,"Reproduzindo "+label);}catch(Exception e){preparingPlayback=false;stopPlayer();state(false,"Erro de reprodução: "+e.getMessage());}});player.setOnCompletionListener(p->{if(p==player){stopPlayer();status.setText("Reprodução concluída.");}});player.setOnErrorListener((p,a,b)->{if(p==player){preparingPlayback=false;stopPlayer();state(false,"Falha na reprodução: "+a+"/"+b);}return true;});player.prepareAsync();}catch(Exception e){preparingPlayback=false;f.delete();stopPlayer();state(false,"Erro de reprodução: "+e.getMessage());}});
         });
     }
     void export(){if(selectedPreset==null||busy)return;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip").putExtra(Intent.EXTRA_TITLE,"BAND2-producao.zip");startActivityForResult(i,EXPORT);}
@@ -326,5 +328,5 @@ public final class MainActivity extends Activity {
             runOnUiThread(()->{beatOnly.setChecked(false);features=null;setSource(p.source,a);beat=p.beat;backing=null;reference=null;bpm=p.bpm;style=p.genre;tempo.setProgress((int)bpm-60);applyPreset(p.preset);});});
     }
     @Override protected void onDestroy(){destroyed=true;LocalAI.cancel();stopPlayer();releaseRecorder();worker.shutdownNow();super.onDestroy();}
-    @Override public void onTrimMemory(int level){super.onTrimMemory(level);if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW&&!aiRunning)LocalAI.unload();}
+    @Override public void onTrimMemory(int level){super.onTrimMemory(level);if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW&&!busy&&!aiRunning&&!destroyed)worker.execute(LocalAI::unload);}
 }

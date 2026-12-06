@@ -17,5 +17,7 @@ public class LocalInferenceDeviceTest {
   String b=LocalAI.inference(c,"Responda em português em uma frase.","Para que serve um delay musical?",64);
   assertTrue(b.trim().length()>8);assertFalse(b.contains("EMPTY_RESPONSE"));
   android.util.Log.i("BAND2-test",LocalAI.lastTiming);
+  AudioEngine.Preset p=StudioDSP.valid("Vocal teste",new double[]{85,-18,3,1.1,.2,.12,300});assertEquals(p.name,StudioDSP.parse(StudioDSP.json(p)).name);
+  assertEquals("ação",LocalAI.visible("açãoACTION: {test}".getBytes(java.nio.charset.StandardCharsets.UTF_8),false));
  }
 }
