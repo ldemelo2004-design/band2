@@ -6,11 +6,13 @@ on:
     paths:
       - '.github/workflows/ai-full.yml'
       - 'scripts/build-ai.sh'
+      - 'app/src/main/**'
+      - 'app/build.gradle'
 permissions:
   contents: read
 concurrency:
   group: band2-ai-full
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   ai-full:
     runs-on: ubuntu-24.04

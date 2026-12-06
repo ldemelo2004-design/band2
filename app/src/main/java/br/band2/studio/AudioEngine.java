@@ -134,8 +134,10 @@ public final class AudioEngine {
         }
         return best;
     }
-    public static float[] beat(float[] voice,Analysis a,String style,int variant,double bpm){
-        bpm=clip(bpm,60,200);float[] y=new float[voice.length]; Random rand=new Random(73L+variant*101L+style.hashCode());
+    public static final class Instrumental { public final float[] drums,bass,harmony,melody,mix; Instrumental(int n){drums=new float[n];bass=new float[n];harmony=new float[n];melody=new float[n];mix=new float[n];} }
+    public static float[] beat(float[] voice,Analysis a,String style,int variant,double bpm){return instrumental(voice,a,style,variant,bpm).mix;}
+    public static Instrumental instrumental(float[] voice,Analysis a,String style,int variant,double bpm){
+        bpm=clip(bpm,60,200);Instrumental stems=new Instrumental(voice.length);float[] y=stems.mix; Random rand=new Random(73L+variant*101L+style.hashCode());
         double q=60/bpm; boolean funk=style.contains("Funk"),trap=style.contains("Trap"),drill=style.contains("Drill");
         double anchor=StudioDSP.anchor(a,q);StudioDSP.Grid grid=new StudioDSP.Grid(a,anchor,q);
         int[] scale=a.minor?MIN:MAJ;
@@ -164,9 +166,9 @@ public final class AudioEngine {
             double bp=(pos%4)*q, envelope=Math.min(1,bp*8)*Math.exp(-bp*(variant%2==0?.55:.85));
             for(int pc:chord){double w=2*Math.PI*hz(60+pc)*t;pad+=(Math.sin(w)+.12*Math.sin(w*2))*envelope*.045;}
             double pluck=0;if((sub+variant)%4==0){double w=2*Math.PI*hz(72+chord[(sub/4+variant)%3])*t;pluck=Math.sin(w)*Math.exp(-sphase*22)*.035;}
-            y[i]=(float)clip(k+sn+hat+bass+pad+pluck,-.85,.85);
+            stems.drums[i]=(float)(k+sn+hat);stems.bass[i]=(float)bass;stems.harmony[i]=(float)pad;stems.melody[i]=(float)pluck;y[i]=(float)clip(k+sn+hat+bass+pad+pluck,-.85,.85);
         }
-        return y;
+        return stems;
     }
     public static float[] mix(float[] vocal,float[] instrumental){
         int n=Math.max(vocal.length,instrumental.length);float[] out=new float[n];

@@ -14,7 +14,7 @@ final class LocalAI {
         }catch(IOException e){tmp.delete();throw e;}
         if(!tmp.renameTo(target)){tmp.delete();throw new IOException("Não foi possível instalar.");}
     }
-    static AudioEngine.Preset review(Context c,AudioEngine.Preset p,AudioEngine.Analysis a,String instruction)throws Exception{
+    static AudioEngine.Preset review(Context c,AudioEngine.Preset p,AudioEngine.Analysis a,String instruction,boolean instrumentalOnly)throws Exception{
         File binary=new File(c.getApplicationInfo().nativeLibraryDir,"libband2_llama.so");File m=model(c);
         if(!binary.canExecute())throw new IOException("Esta edição não contém o runtime IA. Instale o APK BAND2 AI.");
         if(!m.isFile()){
@@ -24,7 +24,7 @@ final class LocalAI {
             }catch(IOException e){temp.delete();throw new IOException("Instale o modelo Qwen3 GGUF pelo botão anterior ou use a edição AI Full.",e);}
             if(!temp.renameTo(m)){temp.delete();throw new IOException("Não foi possível extrair o modelo.");}
         }
-        String prompt="<|im_start|>system\nYou are a vocal audio engineer. Return only one JSON object with the exact keys highPass, threshold, ratio, drive, delayMix, reverbMix, delayMs. Values must be numeric. Preserve the user's objective. No text. Use the current settings as starting point. <|im_end|>\n<|im_start|>user\nBPM "+a.bpm+"; key "+a.key()+"; RMS "+a.rms+"; current "+StudioDSP.json(p)+"; user request: "+instruction.substring(0,Math.min(instruction.length(),500))+" /no_think<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n";
+        String prompt="<|im_start|>system\nYou are a vocal audio engineer. Return only one JSON object with the exact keys highPass, threshold, ratio, drive, delayMix, reverbMix, delayMs. Values must be numeric. Preserve the user's objective. No text. Use the current settings as starting point. <|im_end|>\n<|im_start|>user\nBPM "+a.bpm+"; key "+a.key()+"; input type "+(instrumentalOnly?"instrumental only, no measured vocal; keep compression provisional":"vocal")+"; RMS "+a.rms+"; current "+StudioDSP.json(p)+"; user request: "+instruction.substring(0,Math.min(instruction.length(),500))+" /no_think<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n";
         File output=new File(c.getCacheDir(),"ai-output.txt");
         ProcessBuilder pb=new ProcessBuilder(binary.getAbsolutePath(),"-m",m.getAbsolutePath(),"-p",prompt,"-n","180","-c","1536","-t","3","--temp","0.1","--no-display-prompt","-no-cnv");
         pb.redirectErrorStream(true).redirectOutput(output);Process proc=pb.start();proc.getOutputStream().close();
