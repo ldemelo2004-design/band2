@@ -23,7 +23,7 @@ public final class ZeroBleedActivity extends Activity {
  float[] beat; AudioEngine.Preset preset;int key;boolean minor;double bpm;
  boolean busy,recording,ready;volatile boolean closing;
  TextView status,timer,level,quality;ProgressBar meter;Button start,stop,export,apply;
- SeekBar monitor,strength;LinearLayout result;WaveformView waveform;MediaPlayer player;File sessionDir;
+ SeekBar monitor,strength;LinearLayout result;WaveformView waveform;MediaPlayer player;File sessionDir;boolean reopening;
  int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
  TextView text(String s,int size,int color,boolean bold){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return t;}
  GradientDrawable bg(int color){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(14));return d;}
@@ -34,7 +34,7 @@ public final class ZeroBleedActivity extends Activity {
  @Override public void onCreate(Bundle b){
   super.onCreate(b);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
   key=getIntent().getIntExtra("key",0);minor=getIntent().getBooleanExtra("minor",false);bpm=getIntent().getDoubleExtra("bpm",120);
-  try{preset=StudioDSP.parse(getIntent().getStringExtra("preset"));String name=getIntent().getStringExtra("presetName");if(name!=null)preset=StudioDSP.valid(name,StudioDSP.values(preset));}catch(Exception e){super.finish();return;}
+  try{String dir=getIntent().getStringExtra("takeDir");reopening=dir!=null;if(reopening){sessionDir=new File(dir);String meta=new String(java.nio.file.Files.readAllBytes(new File(sessionDir,"preset.json").toPath()),java.nio.charset.StandardCharsets.UTF_8);preset=StudioDSP.parse(meta);File settings=new File(sessionDir,"session.properties");if(settings.isFile()){Properties prop=new Properties();try(InputStream in=new FileInputStream(settings)){prop.load(in);}key=Integer.parseInt(prop.getProperty("key","0"));minor=Boolean.parseBoolean(prop.getProperty("minor","false"));bpm=Double.parseDouble(prop.getProperty("bpm","120"));preset=StudioDSP.valid(prop.getProperty("name",preset.name),StudioDSP.values(preset));}}else preset=StudioDSP.parse(getIntent().getStringExtra("preset"));String name=getIntent().getStringExtra("presetName");if(name!=null)preset=StudioDSP.valid(name,StudioDSP.values(preset));}catch(Exception e){super.finish();return;}
   ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(BG);LinearLayout root=col();root.setPadding(dp(20),dp(14),dp(20),dp(24));scroll.addView(root);setContentView(scroll);
   add(root,button("‹  Voltar ao Preset Lab",this::back,false),0);add(root,text("BAND2 / STUDIO",12,MUTED,true),20);add(root,text("ZERO BLEED",30,Color.WHITE,true),4);add(root,text("Grave ouvindo o beat pelo alto-falante, sem retorno do microfone.",14,MUTED,false),8);
   LinearLayout card=col();card.setBackground(bg(PANEL));card.setPadding(dp(16),dp(16),dp(16),dp(16));add(root,card,16);
@@ -56,13 +56,14 @@ public final class ZeroBleedActivity extends Activity {
   add(result,button("Ouvir mix",()->play("mix.wav"),false),6);
   export=button("Exportar tomada e faixas",this::export,true);add(result,export,12);
   apply=button("Usar vocal isolado no Preset Lab",this::useTake,false);add(result,apply,8);
-  state(true,false);final String beatPath=getIntent().getStringExtra("beatPath");
+  state(true,false);final String beatPath=reopening?new File(sessionDir,"instrumental.wav").getAbsolutePath():getIntent().getStringExtra("beatPath");
   worker.execute(()->{try{if(beatPath==null)throw new IOException("Instrumental ausente.");float[] audio=ZeroBleedCapture.read(new File(beatPath),AudioEngine.SR);
    if(audio.length<ZeroBleedDSP.CAL)throw new IOException("Importe um beat de pelo menos 2,5 segundos.");
-   runOnUiThread(()->{if(closing)return;beat=audio;waveform.setAudio(beat);status.setText("Pronto para calibrar");state(false,false);});
+   final ZeroBleedCapture.Take saved=reopening?new ZeroBleedCapture.Take(sessionDir,ZeroBleedCapture.wavRate(new File(sessionDir,"microfone-original.wav"))):null;
+   runOnUiThread(()->{if(closing)return;beat=audio;waveform.setAudio(beat);take=saved;ready=saved!=null&&new File(saved.directory,"vocal-isolado.wav").isFile();status.setText(reopening?"Tomada salva — reescute ou exporte":"Pronto para calibrar");state(false,false);});
   }catch(Exception e){error(e);}});
  }
- void state(boolean b,boolean r){busy=b;recording=r;start.setEnabled(!b&&!r&&beat!=null);stop.setEnabled(r);monitor.setEnabled(!b&&!r);strength.setEnabled(!b&&!r);export.setEnabled(!b&&!r&&take!=null);apply.setEnabled(!b&&!r&&ready);result.setVisibility(take==null?View.GONE:View.VISIBLE);}
+ void state(boolean b,boolean r){busy=b;recording=r;start.setEnabled(!reopening&&!b&&!r&&beat!=null);stop.setEnabled(r);monitor.setEnabled(!b&&!r);strength.setEnabled(!b&&!r);export.setEnabled(!b&&!r&&take!=null);apply.setEnabled(!reopening&&!b&&!r&&ready);result.setVisibility(take==null?View.GONE:View.VISIBLE);}
  void begin(){
   if(busy||recording||beat==null)return;
   if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},MIC);return;}
@@ -71,6 +72,8 @@ public final class ZeroBleedActivity extends Activity {
   sessionDir=dir;take=null;ready=false;state(true,true);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);status.setText("Calibrando — não cante ainda");timer.setText("00:00");
   worker.execute(()->{try{
    write(new File(dir,"instrumental.wav"),beat);try(Writer w=new FileWriter(new File(dir,"preset.json"))){w.write(StudioDSP.json(preset));}
+   Properties props=new Properties();props.setProperty("name",preset.name);props.setProperty("key",String.valueOf(key));props.setProperty("minor",String.valueOf(minor));props.setProperty("bpm",String.valueOf(bpm));try(OutputStream out=new FileOutputStream(new File(dir,"session.properties"))){props.store(out,"BAND2");}
+   String original=getIntent().getStringExtra("originalPath"),ext=getIntent().getStringExtra("originalExt");if(original!=null&&ext!=null&&ext.matches("[a-zA-Z0-9]{1,8}")){File f=new File(original);if(f.isFile()&&dir.getUsableSpace()>f.length()+100L*1024*1024){try(InputStream in=new FileInputStream(f);OutputStream out=new BufferedOutputStream(new FileOutputStream(new File(dir,"instrumental-original."+ext)))){byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1)out.write(b,0,n);}}}
    ZeroBleedCapture.Take t=job.record(this,dir,beat,gain,(stage,elapsed,peak)->runOnUiThread(()->{if(closing||!recording)return;status.setText(stage);int seconds=(int)elapsed;timer.setText(String.format(Locale.US,"%02d:%02d",seconds/60,seconds%60));meter.setProgress(Math.round(peak*100));level.setText(String.format(Locale.US,"MIC • %.1f dBFS%s",20*Math.log10(Math.max(.00001,peak)),peak>.985?" • SATURANDO":""));}));
    runOnUiThread(()->{if(closing)return;take=t;state(false,false);getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);recover();});
   }catch(Exception|OutOfMemoryError e){error(e);}});
@@ -90,7 +93,7 @@ public final class ZeroBleedActivity extends Activity {
    runOnUiThread(()->{if(closing)return;ready=true;quality.setText(summary);status.setText(r.reliable?"Tomada recuperada — confira a escuta":"Tomada preservada — isolamento não validado");state(false,false);});
   }catch(Exception|OutOfMemoryError e){error(e);}});
  }
- void error(Throwable e){runOnUiThread(()->{if(closing)return;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);state(false,false);status.setText("Erro: "+(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage())+(sessionDir==null?"":" • arquivos capturados preservados quando disponíveis"));});}
+ void error(Throwable e){runOnUiThread(()->{if(closing)return;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);if(take==null&&sessionDir!=null){File raw=new File(sessionDir,"microfone-original.wav");if(raw.isFile())try{take=new ZeroBleedCapture.Take(sessionDir,ZeroBleedCapture.wavRate(raw));}catch(Exception ignored){}}state(false,false);status.setText("Erro: "+(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage())+(sessionDir==null?"":" • arquivos capturados preservados quando disponíveis"));});}
  void useTake(){if(!ready||take==null||busy)return;Intent i=new Intent();i.putExtra("isolatedPath",new File(take.directory,"vocal-isolado.wav").getAbsolutePath());i.putExtra("takeDir",take.directory.getAbsolutePath());setResult(RESULT_OK,i);finish();}
  static void write(File file,float[] x)throws IOException{try(OutputStream o=new BufferedOutputStream(new FileOutputStream(file))){AudioEngine.wav(o,x);}}
  void play(String name){if(busy||recording||take==null)return;File f=new File(take.directory,name);if(!f.isFile()){status.setText("Faixa ainda indisponível.");return;}stopPlayer();try{player=new MediaPlayer();player.setDataSource(f.getAbsolutePath());player.setOnPreparedListener(MediaPlayer::start);player.setOnCompletionListener(p->stopPlayer());player.setOnErrorListener((p,a,b)->{stopPlayer();status.setText("Falha de reprodução.");return true;});player.prepareAsync();}catch(Exception e){stopPlayer();status.setText("Erro: "+e.getMessage());}}

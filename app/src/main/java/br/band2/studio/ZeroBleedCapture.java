@@ -29,6 +29,8 @@ final class ZeroBleedCapture {
         int pre=(int)Math.round(ZeroBleedDSP.CAL*(double)rate/ZeroBleedDSP.SR),gap=(int)Math.round(ZeroBleedDSP.GAP*(double)rate/ZeroBleedDSP.SR);
         if(dir.getUsableSpace()<((long)beat.length*rate/ZeroBleedDSP.SR+rate*8)*4+20L*1024*1024)throw new IOException("Espaço insuficiente para preservar a gravação.");
         float[] monitor=ZeroBleedDSP.monitoring(beat,rate,gain);
+        // Low-level deterministic broadband probe, independent of a silent beat intro.
+        float[] probe=new float[pre];java.util.Random rng=new java.util.Random(2718);float smooth=0;for(int i=0;i<pre;i++){float x=rng.nextFloat()*2-1;smooth=.48f*smooth+.52f*x;float fade=Math.min(1f,Math.min(i,pre-1-i)/(rate*.08f));probe[i]=smooth*Math.min(.18f,gain*.28f)*fade;}
         int source=MediaRecorder.AudioSource.VOICE_RECOGNITION;
         AudioManager am=(AudioManager)c.getSystemService(Context.AUDIO_SERVICE);
         if("true".equals(am.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED)))source=MediaRecorder.AudioSource.UNPROCESSED;
@@ -59,7 +61,7 @@ final class ZeroBleedCapture {
             try(PcmFile reference=new PcmFile(take.reference,rate)){
                 short[] b=new short[chunk];long last=0;
                 while(sent<total&&!stop&&error.get()==null){
-                    int n=Math.min(chunk,total-sent);for(int i=0;i<n;i++){int pos=sent+i;float s=pos<pre?monitor[pos]:pos<pre+gap?0:monitor[pos-pre-gap];b[i]=(short)Math.round(s*32767);}
+                    int n=Math.min(chunk,total-sent);for(int i=0;i<n;i++){int pos=sent+i;float s=pos<pre?probe[pos]:pos<pre+gap?0:monitor[pos-pre-gap];b[i]=(short)Math.round(s*32767);}
                     int written=output.write(b,0,n,AudioTrack.WRITE_BLOCKING);
                     if(written<=0)throw new IOException("Alto-falante: "+written);
                     reference.write(b,written);sent+=written;
@@ -72,6 +74,8 @@ final class ZeroBleedCapture {
                 // Drain queued audio when the user ends the take or the beat finishes.
                 if(!speakerLost&&!abort){long until=SystemClock.elapsedRealtime()+900;while((output.getPlaybackHeadPosition()&0xffffffffL)<sent&&SystemClock.elapsedRealtime()<until)SystemClock.sleep(10);SystemClock.sleep(250);}
                 if(error.get()!=null)throw new IOException("Falha na captura",error.get());
+                if(speakerLost)throw new IOException("A saída de áudio mudou durante a gravação. Arquivos brutos preservados.");
+                try(Writer w=new FileWriter(new File(dir,"captura.txt"))){AudioTimestamp stamp=new AudioTimestamp();boolean ok=output.getTimestamp(stamp);w.write("Taxa: "+rate+" Hz\nQuadros enviados: "+sent+"\nUnderruns: "+output.getUnderrunCount()+"\nTimestamp playback: "+(ok?stamp.framePosition+" / "+stamp.nanoTime:"indisponível")+"\n");}
                 if(sent<pre+gap+rate/4)throw new IOException("Gravação curta demais; aguarde a calibração e o beat.");
             }
             return take;
@@ -88,6 +92,20 @@ final class ZeroBleedCapture {
         void write(short[] x,int n)throws IOException{byte[] b=new byte[n*2];for(int i=0;i<n;i++){b[2*i]=(byte)x[i];b[2*i+1]=(byte)(x[i]>>8);}f.write(b);count+=n;}
         void le(int v)throws IOException{f.writeInt(Integer.reverseBytes(v));}void sh(int v)throws IOException{f.writeShort(Short.reverseBytes((short)v));}
         public void close()throws IOException{try{f.seek(0);f.writeBytes("RIFF");le((int)(36+count*2));f.writeBytes("WAVEfmt ");le(16);sh(1);sh(1);le(rate);le(rate*2);sh(2);sh(16);f.writeBytes("data");le((int)(count*2));}finally{f.close();}}
+    }
+    static int wavRate(File f)throws IOException{try(RandomAccessFile in=new RandomAccessFile(f,"r")){if(in.length()<44)throw new IOException("WAV incompleto");in.seek(24);return Integer.reverseBytes(in.readInt());}}
+    static float[] readResampled(File f,int rate)throws IOException{
+        if(rate==ZeroBleedDSP.SR)return read(f,rate);
+        // Streaming downsample to avoid holding two 48 kHz song-sized arrays in RAM.
+        if(rate<ZeroBleedDSP.SR)return ZeroBleedDSP.resample(read(f,rate),rate,ZeroBleedDSP.SR);
+        try(RandomAccessFile in=new RandomAccessFile(f,"r")){
+            long n=(in.length()-44)/2;if(n<1||n>(long)rate*(AudioEngine.MAX_SECONDS+10))throw new IOException("PCM inválido.");
+            int target=(int)Math.floor(n*(double)ZeroBleedDSP.SR/rate);
+            float[] out=new float[target];in.seek(44);byte[] buf=new byte[32768];int at=0;long seen=0;double sum=0,w=0,ratio=rate/(double)ZeroBleedDSP.SR;
+            while(seen<n&&at<target){int k=(int)Math.min(buf.length,(n-seen)*2);in.readFully(buf,0,k);for(int i=0;i<k&&at<target;i+=2){float x=(short)((buf[i]&255)|(buf[i+1]<<8))/32768f;double left=1;
+                while(left>1e-9&&at<target){double part=Math.min(left,ratio-w);sum+=x*part;w+=part;left-=part;if(w>=ratio-1e-8){out[at++]=(float)(sum/ratio);sum=0;w=0;}}seen++;}}
+            return out;
+        }
     }
     static float[] read(File f,int rate)throws IOException{
         try(RandomAccessFile in=new RandomAccessFile(f,"r")){

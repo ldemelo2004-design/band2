@@ -10,7 +10,7 @@ public class ZeroBleedDSPTest {
   for(int i=0;i<ref.length;i++)if(i<ZeroBleedDSP.CAL||i>=ZeroBleedDSP.START)ref[i]=(r.nextFloat()-.5f)*.6f;
   for(int i=0;i<ref.length;i++){mic[i+delay]+=.48f*ref[i];if(i+delay+83<mic.length)mic[i+delay+83]+=.16f*ref[i];}
   for(int i=0;i<n;i++){voice[i]=(float)(.13*Math.sin(2*Math.PI*220*i/sr)+.04*Math.sin(2*Math.PI*440*i/sr));mic[ZeroBleedDSP.START+delay+i]+=voice[i];}
-  ZeroBleedDSP.Result out=ZeroBleedDSP.recover(ref,mic,n,1);assertTrue(out.reliable);assertTrue(out.erle>8);assertTrue(Math.abs(out.delay-delay)<=50);
+  ZeroBleedDSP.Result out=ZeroBleedDSP.recover(ref,mic,n,1);assertTrue(out.reliable);assertTrue(out.erle>8);assertTrue(Math.abs(out.delay-delay)<=8);
   // Recovery is aligned at the FIR origin; compare the corresponding vocal offset.
   int shift=out.delay-delay;double err=0,raw=0,power=0;
   for(int i=1000;i<n-1000;i++){double target=voice[i+shift],v=out.vocal[i]-target,u=mic[ZeroBleedDSP.START+out.delay+i]-target;err+=v*v;raw+=u*u;power+=target*target;}

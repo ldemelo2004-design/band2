@@ -64,7 +64,7 @@ final class ZeroBleedDSP {
         double erle=10*Math.log10((before+1e-10)/(after+1e-10));
         double corr=Math.abs(correlation(ref,mic,lag,0,Math.min(CAL-SR/10,ref.length),4));
         boolean reliable=before>1e-5&&erle>=2.0&&Double.isFinite(erle);
-        int available=Math.min(takeLength,Math.min(ref.length-START,mic.length-START-delay));
+        int align=lag-delay;int available=Math.min(takeLength,Math.min(ref.length-START-align,mic.length-START-lag));
         if(available<SR/4)throw new IllegalArgumentException("Nenhuma tomada completa capturada.");
         float[] out=new float[takeLength];
         int clipped=0;
@@ -74,7 +74,7 @@ final class ZeroBleedDSP {
         for(int from=0;from<available;from+=block){
             int end=Math.min(available,from+block);double xy=0,xx=0,yy=0;
             float[] estimates=new float[end-from];
-            for(int j=from;j<end;j++){int i=START+j;double p=predict(ref,i,taps,coeff),y=mic[i+delay];estimates[j-from]=(float)p;xy+=p*y;xx+=p*p;yy+=y*y;}
+            for(int j=from;j<end;j++){int i=START+j+align;double p=predict(ref,i,taps,coeff),y=mic[i+delay];estimates[j-from]=(float)p;xy+=p*y;xx+=p*p;yy+=y*y;}
             double g=0;
             if(reliable&&xx>1e-8&&yy>1e-8){
                 // Keep a conservative frozen model. Never fit new coefficients to singing.
@@ -82,13 +82,13 @@ final class ZeroBleedDSP {
                 if(scale>.12&&coh>.06)g=strength*Math.max(0,Math.min(1,scale));
             }
             for(int j=from;j<end;j++){
-                int i=START+j;float raw=mic[i+delay];if(Math.abs(raw)>.985)clipped++;
+                int i=START+j+align;float raw=mic[i+delay];if(Math.abs(raw)>.985)clipped++;
                 double f=Math.min(1,(j-from+1)/128.0),gain=previous+(g-previous)*f;
                 out[j]=(float)Math.max(-1,Math.min(1,raw-gain*estimates[j-from]));
             }
             previous=g;
         }
-        return new Result(out,delay,erle,corr,clipped/(double)Math.max(1,available),reliable);
+        return new Result(out,lag,erle,corr,clipped/(double)Math.max(1,available),reliable);
     }
     static double predict(float[] x,int i,int[] taps,double[] coeff){double y=0;for(int k=0;k<taps.length;k++)y+=coeff[k]*sample(x,i-taps[k]);return y;}
     /** Resample PCM for legacy 22.05 kHz effect chain. Box averaging provides
