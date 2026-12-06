@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/android-inference.yml'
       - 'app/src/androidTest/**'
+      - 'app/src/main/java/br/band2/studio/Artist*.kt'
+      - 'app/src/main/cpp/**'
 permissions:
   contents: read
 concurrency:
@@ -16,7 +18,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      BAND2_MODEL: performance
+      BAND2_MODEL: artist
       BAND2_ABI: x86_64
     steps:
       - uses: actions/checkout@v4
@@ -39,8 +41,8 @@ jobs:
           api-level: 34
           arch: x86_64
           target: google_apis
-          ram-size: 4096M
-          disk-size: 8G
+          ram-size: 6144M
+          disk-size: 12G
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: gradle --no-daemon :app:connectedDebugAndroidTest

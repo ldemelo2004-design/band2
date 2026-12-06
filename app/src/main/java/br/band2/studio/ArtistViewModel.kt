@@ -48,7 +48,7 @@ internal class ArtistViewModel(app: Application): AndroidViewModel(app) {
     private var task:Job?=null
     private var inference=false
     private var recordingJob=false
-    private var cancelRequested=false
+    @Volatile private var cancelRequested=false
     private val base=File(app.filesDir,"artist-projects").apply{mkdirs()}
     init { refresh() }
     fun refresh(){projects=base.listFiles{f -> f.isDirectory && File(f,"project.json").isFile}?.sortedByDescending{it.lastModified()} ?: emptyList()}
@@ -63,7 +63,8 @@ internal class ArtistViewModel(app: Application): AndroidViewModel(app) {
             finally{busy=false;recording=false;inference=false;recordingJob=false}
         }
     }
-    fun cancel(){if(recording){capture?.stop();status="Finishing take…";return};if(inference){cancelRequested=true;LocalAI.cancel();status="Cancelling model…"}else if(busy&&!recordingJob){task?.cancel()}}
+    fun cancel(){if(recording){capture?.stop();status="Finishing take…";return};if(inference){cancelRequested=true;LocalAI.cancel();status="Cancelling model…"}else if(busy&&recordingJob){cancelRequested=true;status="Finishing current recovery stage — raw take retained."}else if(busy){task?.cancel()}}
+    fun onBackground(){if(recording)capture?.stop();stopPlayback()}
     private fun wave(a:FloatArray):List<Float> = (0 until 96).map { i -> val from=i*a.size/96; val to=(i+1)*a.size/96; var p=0f;for(j in from until to) p=maxOf(p,kotlin.math.abs(a[j]));p }
     fun importBeat(uri:Uri){
         execute("Reading instrumental…"){
@@ -90,9 +91,8 @@ internal class ArtistViewModel(app: Application): AndroidViewModel(app) {
             val previous=if(refine)plan?.let{StudioDSP.json(it.preset)}?:"" else ""
             val system="You are a music producer. Output ONLY one compact JSON object in English. Schema: {name:string,preset:{highPass:number,threshold:number,ratio:number,drive:number,delayMix:number,reverbMix:number,delayMs:number},coach:string,notes:[MIDI integers],lyrics:string}. highPass 40..250 Hz, threshold -40..-5 dB, ratio 1..12, drive 0.5..2.5, delayMix/reverbMix 0..0.45, delayMs 30..1000. Choose useful values from the beat features; voice thresholds are provisional. Give 3-8 melody MIDI notes within MIDI 48..76 in the specified key. Coach must give practical singing directions. Lyrics optional original phrase. Do not invent measurements."
             val evidence="Tempo ${bpm.toInt()} BPM; key $key (candidate), root pitch class ${f.root}; low ${(f.lowRatio*100).toInt()}%, mid ${(f.midRatio*100).toInt()}%, high ${(f.highRatio*100).toInt()}%; RMS ${a.rms}; direction $direction; request ${request.take(350)}; previous $previous"
-            val result=withContext(Dispatchers.IO){LocalAI.inference(context,system,evidence,512,object:LocalAI.Stream{override fun update(text:String){viewModelScope.launch{if(busy)status="Artist AI generating plan…"}};override fun stage(name:String){viewModelScope.launch{if(busy)status="Artist AI preparing or analyzing…" }}})}
+            val parsed=withContext(Dispatchers.IO){var failure:Exception?=null;var parsed:ArtistPlan?=null;for(attempt in 0..1){if(cancelRequested)throw CancellationException();val result=LocalAI.inference(context,system,evidence+if(attempt==0)"" else "\nPrevious output was invalid. Return only complete compact JSON with all keys and in-key notes.",512,object:LocalAI.Stream{override fun update(text:String){viewModelScope.launch{if(busy&&!cancelRequested)status="Artist AI generating plan…"}};override fun stage(name:String){viewModelScope.launch{if(busy&&!cancelRequested)status="Artist AI preparing or analyzing…"}}});try{parsed=ArtistEngine.plan(result,f.root,f.minor,bpm);break}catch(e:Exception){failure=e}};parsed?:throw (failure?:IllegalStateException("Invalid AI plan"))}
             if(cancelRequested)throw CancellationException()
-            val parsed=withContext(Dispatchers.Default){ArtistEngine.plan(result,f.root,f.minor,bpm)}
             plan=parsed;page="Project";persist();status="AI vocal plan ready."
         }
     }
@@ -116,8 +116,8 @@ internal class ArtistViewModel(app: Application): AndroidViewModel(app) {
             recordingJob=true;recording=true;seconds=0.0;peak=0f;quality="";mixFile=null
             val dir=File(p,"takes/"+UUID.randomUUID()).apply{mkdirs()};takeDir=dir
             val job=ZeroBleedCapture();capture=job
-            val t=withContext(Dispatchers.IO){job.record(context,dir,b,monitor){stage,elapsed,level->viewModelScope.launch{if(recording){status=if(stage.contains("Calibrando"))"Calibrating — remain silent" else if(stage.contains("Prepare"))"Get ready" else "Recording — sing now";seconds=elapsed;peak=level}}}}
-            recording=false;capture=null;status="Recovering vocal from speaker reference…"
+            persist();val t=withContext(Dispatchers.IO){job.record(context,dir,b,monitor){stage,elapsed,level->viewModelScope.launch{if(recording){status=if(stage.contains("Calibrando"))"Calibrating — remain silent" else if(stage.contains("Prepare"))"Get ready" else "Recording — sing now";seconds=elapsed;peak=level}}}}
+            recording=false;capture=null;persist();status="Recovering vocal from speaker reference…"
             recoverTake(t,chosen)
         }
     }
@@ -126,15 +126,15 @@ internal class ArtistViewModel(app: Application): AndroidViewModel(app) {
         val b=beat?:error("Beat missing");val f=features?:error("Analysis missing");val amount=isolation.toDouble()
         val result=withContext(Dispatchers.Default){
             val ref=ZeroBleedCapture.readResampled(t.reference,t.rate);val mic=ZeroBleedCapture.readResampled(t.raw,t.rate)
-            val r=ZeroBleedDSP.recover(ref,mic,b.size,amount)
+            val r=ZeroBleedDSP.recover(ref,mic,b.size,amount);if(cancelRequested)throw CancellationException()
             val count=minOf(r.vocal.size,ref.size-ZeroBleedDSP.START,mic.size-ZeroBleedDSP.START-r.delay).coerceAtLeast(0)
             require(count>AudioEngine.SR/4){"Take is too short."}
             val clean=r.vocal.copyOf(count); val a=AudioEngine.analyze(clean);a.root=f.root;a.minor=f.minor
-            val wet=AudioEngine.process(StudioDSP.tune(clean,a,.45),p.preset)
+            if(cancelRequested)throw CancellationException();val wet=AudioEngine.process(StudioDSP.tune(clean,a,.45),p.preset);if(cancelRequested)throw CancellationException()
             val mix=StudioDSP.mix(wet,b,.85,.65)
             fun write(name:String,data:FloatArray){val tmp=File(t.directory,name+".tmp");tmp.outputStream().buffered().use{AudioEngine.wav(it,data)};require(tmp.renameTo(File(t.directory,name))){"Could not save $name"}}
             write("isolated.wav",clean);write("vocal.wav",wet);write("mix.wav",mix)
-            val pitch=a.notes.size;val report=String.format(Locale.US,"Calibration reduction %.1f dB; estimated delay %.1f ms; clipped %.2f%%; detected note segments %d. %s",r.erle,1000.0*r.delay/AudioEngine.SR,r.clipped*100,pitch,if(r.reliable)"Calibration filter passed; listen for residual leakage." else "Isolation not validated; raw recording retained.")
+            val pitch=a.notes.size;val range=if(pitch>0) "Pitch range: MIDI ${a.notes.minOf{it.midi}}–${a.notes.maxOf{it.midi}}." else "No stable pitch segments detected.";val report=String.format(Locale.US,"Calibration reduction %.1f dB; estimated delay %.1f ms; clipped %.2f%%; detected note segments %d. %s %s",r.erle,1000.0*r.delay/AudioEngine.SR,r.clipped*100,pitch,range,if(r.reliable)"Calibration filter passed; listen for residual leakage." else "Isolation not validated; raw recording retained.")
             File(t.directory,"report.txt").writeText(report);report
         }
         quality=result;mixFile=File(t.directory,"mix.wav");persist();status="Take rendered. Listen and compare before exporting."

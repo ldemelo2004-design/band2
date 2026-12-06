@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.activity.viewModels
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,11 +41,13 @@ private val Accent=Color(0xFFD2C9FF)
 private val Scheme=darkColorScheme(primary=Accent,onPrimary=Color(0xFF242036),background=Background,surface=Panel,onSurface=Ink,onBackground=Ink,secondary=Muted,surfaceVariant=Raised,onSurfaceVariant=Muted)
 
 class ArtistActivity:ComponentActivity(){
+    private val artist:ArtistViewModel by viewModels()
+    override fun onStop(){artist.onBackground();super.onStop()}
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
         window.statusBarColor=android.graphics.Color.parseColor("#111216")
         window.navigationBarColor=android.graphics.Color.parseColor("#111216")
-        setContent{MaterialTheme(colorScheme=Scheme){ArtistScreen(viewModel())}}
+        setContent{MaterialTheme(colorScheme=Scheme){ArtistScreen(artist)}}
     }
 }
 @Composable private fun ArtistScreen(vm:ArtistViewModel){
