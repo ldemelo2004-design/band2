@@ -5,40 +5,48 @@ import java.io.*;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 final class LocalAI {
-    static File model(Context c){return new File(c.getFilesDir(),"producer.gguf");}
-    static void install(Context c,Uri u)throws IOException{
-        File target=model(c),tmp=new File(c.getFilesDir(),"producer.tmp");
-        try(InputStream in=c.getContentResolver().openInputStream(u);OutputStream out=new BufferedOutputStream(new FileOutputStream(tmp))){
-            if(in==null)throw new IOException("Arquivo não encontrado");byte[] head=new byte[4];if(in.read(head)!=4||!Arrays.equals(head,new byte[]{71,71,85,70}))throw new IOException("Selecione um modelo GGUF válido.");out.write(head);byte[] b=new byte[65536];long total=4;int n;
-            while((n=in.read(b))>=0){total+=n;if(total>3000000000L)throw new IOException("Modelo acima do limite de 3 GB.");out.write(b,0,n);}
-        }catch(IOException e){tmp.delete();throw e;}
-        if(!tmp.renameTo(target)){tmp.delete();throw new IOException("Não foi possível instalar.");}
+    private static final boolean NATIVE_LOADED;
+    private static final String LOAD_ERROR;
+    static { boolean ok=false;String err="";try{System.loadLibrary("band2_llama");ok=true;}catch(Throwable e){err=e.getClass().getSimpleName()+": "+e.getMessage();}NATIVE_LOADED=ok;LOAD_ERROR=err; }
+    private static native byte[] generateNative(String path,String prompt,int tokens)throws IOException;
+    private static native void cancelNative();
+    static boolean available(Context c){return NATIVE_LOADED;}
+    static void cancel(){if(NATIVE_LOADED)cancelNative();}
+    static String diagnostics(Context c){
+        android.app.ActivityManager am=(android.app.ActivityManager)c.getSystemService(Context.ACTIVITY_SERVICE);
+        android.app.ActivityManager.MemoryInfo mi=new android.app.ActivityManager.MemoryInfo();am.getMemoryInfo(mi);
+        return "Runtime JNI: "+(NATIVE_LOADED?"carregado":LOAD_ERROR)+"\nArquiteturas: "+Arrays.toString(android.os.Build.SUPPORTED_ABIS)+"\nRAM disponível: "+mi.availMem/1048576+" MB\nArmazenamento: "+c.getFilesDir().getUsableSpace()/1048576+" MB\nModelo: "+modelId(c);
     }
-    static boolean available(Context c){return new File(c.getApplicationInfo().nativeLibraryDir,"libband2_llama.so").canExecute();}
+    static String modelId(Context c){try(InputStream in=c.getAssets().open("model-id.txt")){return new String(readBytes(in),java.nio.charset.StandardCharsets.UTF_8).trim();}catch(IOException e){return "não incluído";}}
+    static void install(Context c,Uri u)throws IOException{throw new IOException("Use a distribuição completa: os modelos são incluídos na instalação.");}
     static File bundled(Context c)throws IOException{
-        if(!available(c))throw new IOException("Esta edição não contém IA. Use a distribuição completa.");
-        String id;
-        try(InputStream in=c.getAssets().open("model-id.txt")){id=new String(readBytes(in),java.nio.charset.StandardCharsets.UTF_8).trim();}catch(IOException e){id="legacy";}
+        if(!NATIVE_LOADED)throw new IOException("NATIVE_LOAD_FAILED: "+LOAD_ERROR);
+        String id=modelId(c);if(id.equals("não incluído"))throw new IOException("MODEL_NOT_PACKAGED");
         File m=new File(c.getFilesDir(),"producer-"+id.replaceAll("[^a-zA-Z0-9_-]","")+".gguf");
-        if(m.isFile())return m;
+        String expected;try(InputStream in=c.getAssets().open("model-sha.txt")){expected=new String(readBytes(in),java.nio.charset.StandardCharsets.UTF_8).trim();}
+        android.content.SharedPreferences pref=c.getSharedPreferences("model-integrity",0);
+        if(m.isFile()&&pref.getString(id,"").equals(expected+":"+m.length()+":"+m.lastModified()))return m;
+        long bytes;try(android.content.res.AssetFileDescriptor afd=c.getAssets().openFd("producer.gguf")){bytes=afd.getLength();}
+        if(c.getFilesDir().getUsableSpace()<bytes+64L*1024*1024)throw new IOException("STORAGE_LOW: espaço livre insuficiente para preparar modelo de "+bytes/1048576+" MB");
         File tmp=new File(c.getFilesDir(),"bundled.tmp");
-        try(InputStream in=c.getAssets().open("producer.gguf");OutputStream out=new BufferedOutputStream(new FileOutputStream(tmp))){byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1)out.write(b,0,n);}
-        catch(IOException e){tmp.delete();throw new IOException("Modelo incluído não pôde ser extraído. Verifique o espaço livre.",e);}
-        if(!tmp.renameTo(m)){tmp.delete();throw new IOException("Falha ao preparar o modelo.");}
-        return m;
+        try{
+            java.security.MessageDigest digest=java.security.MessageDigest.getInstance("SHA-256");
+            try(InputStream in=c.getAssets().open("producer.gguf");OutputStream out=new BufferedOutputStream(new FileOutputStream(tmp))){byte[] b=new byte[262144];int n;while((n=in.read(b))!=-1){out.write(b,0,n);digest.update(b,0,n);}}
+            StringBuilder hex=new StringBuilder();for(byte b:digest.digest())hex.append(String.format(Locale.US,"%02x",b&255));
+            if(!expected.equalsIgnoreCase(hex.toString()))throw new IOException("MODEL_HASH_MISMATCH");
+            if(!tmp.renameTo(m))throw new IOException("MODEL_WRITE_FAILED");
+            pref.edit().putString(id,expected+":"+m.length()+":"+m.lastModified()).apply();return m;
+        }catch(Exception e){tmp.delete();throw new IOException(e.getMessage(),e);}
     }
     static byte[] readBytes(InputStream in)throws IOException{ByteArrayOutputStream b=new ByteArrayOutputStream();byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1)b.write(buf,0,n);return b.toByteArray();}
     static String safe(String s,int max){if(s==null)return "";s=s.replace("<|","< |").replace("|>","| >");return s.length()>max?s.substring(s.length()-max):s;}
     static String inference(Context c,String system,String user,int tokens)throws Exception{
-        File binary=new File(c.getApplicationInfo().nativeLibraryDir,"libband2_llama.so"),m=bundled(c);
+        File m=bundled(c);
         String prompt="<|im_start|>system\n"+system+"<|im_end|>\n<|im_start|>user\n"+safe(user,5000)+"<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
-        File output=new File(c.getCacheDir(),"ai-output.txt"),errors=new File(c.getCacheDir(),"ai-errors.txt");
-        ProcessBuilder pb=new ProcessBuilder(binary.getAbsolutePath(),"-m",m.getAbsolutePath(),"-p",prompt,"-n",String.valueOf(tokens),"-c","3072","-t","3","--temp","0.35","--no-display-prompt","-no-cnv");
-        pb.redirectOutput(output).redirectError(errors);Process proc=pb.start();proc.getOutputStream().close();
-        try{if(!proc.waitFor(300,TimeUnit.SECONDS)){proc.destroyForcibly();throw new IOException("Tempo limite da IA.");}if(proc.exitValue()!=0)throw new IOException("Falha do runtime local: "+proc.exitValue());}finally{proc.destroy();}
-        String text=new String(java.nio.file.Files.readAllBytes(output.toPath()),java.nio.charset.StandardCharsets.UTF_8).trim();
-        text=text.replaceAll("(?s)<think>.*?</think>","").replace("<|im_end|>","").replace("[end of text]","").trim();
-        if(text.isEmpty())throw new IOException("Modelo não retornou uma resposta.");
+        byte[] bytes=generateNative(m.getAbsolutePath(),prompt,tokens);
+        if(bytes==null)throw new IOException("EMPTY_RESPONSE");
+        String text=new String(bytes,java.nio.charset.StandardCharsets.UTF_8).replaceAll("(?s)<think>.*?</think>","").replace("<|im_end|>","").trim();
+        if(text.isEmpty())throw new IOException("EMPTY_RESPONSE");
         return text;
     }
     static class Reply{String message,action="none",style;int count,bpm;org.json.JSONObject values;}

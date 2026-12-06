@@ -13,20 +13,14 @@ if [ -z "$NDK" ]; then
 fi
 git clone --depth 1 --branch b9354 https://github.com/ggml-org/llama.cpp.git "$RUNNER_TEMP/band2-llama"
 SRC="$RUNNER_TEMP/band2-llama"
-cmake -S "$SRC" -B "$SRC/build" -G Ninja \
+cmake -S app/src/main/cpp -B "$SRC/build" -G Ninja -DLLAMA_SOURCE="$SRC" \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static \
   -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_CPU_ARM_ARCH=armv8-a \
-  -DLLAMA_OPENSSL=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TOOLS=ON
-cmake --build "$SRC/build" --target help > "$RUNNER_TEMP/band2-targets"
-if grep -q '^llama-completion:' "$RUNNER_TEMP/band2-targets"; then
-  TARGET=llama-completion
-else
-  TARGET=llama-cli
-fi
-cmake --build "$SRC/build" --target "$TARGET" -j 2
+  -DLLAMA_OPENSSL=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TOOLS=OFF
+cmake --build "$SRC/build" --target band2_llama -j 2
 mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets/licenses
-cp "$SRC/build/bin/$TARGET" app/src/main/jniLibs/arm64-v8a/libband2_llama.so
+cp "$SRC/build/libband2_llama.so" app/src/main/jniLibs/arm64-v8a/libband2_llama.so
 cp "$SRC/LICENSE" app/src/main/assets/licenses/llama.cpp.txt
 case "${BAND2_MODEL:-full}" in
 full)
@@ -46,4 +40,5 @@ esac
 curl --fail --location --retry 3 -o app/src/main/assets/producer.gguf "$MODEL_URL"
 echo "$MODEL_SHA  app/src/main/assets/producer.gguf" | sha256sum -c -
 printf '%s\n' "$MODEL_ID" > app/src/main/assets/model-id.txt
+printf '%s\n' "$MODEL_SHA" > app/src/main/assets/model-sha.txt
 curl --fail --location --retry 3 -o app/src/main/assets/licenses/Qwen.txt "$LICENSE_URL"

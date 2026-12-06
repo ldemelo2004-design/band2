@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.22)
+project(band2_native LANGUAGES C CXX)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(CMAKE_CXX_STANDARD 17)
+add_subdirectory("${LLAMA_SOURCE}" llama)
+add_library(band2_llama SHARED native_ai.cpp)
+target_link_libraries(band2_llama PRIVATE llama log)
