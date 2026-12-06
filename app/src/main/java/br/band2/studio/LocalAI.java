@@ -18,7 +18,7 @@ final class LocalAI {
     static File bundled(Context c)throws IOException{
         if(!available(c))throw new IOException("Esta edição não contém IA. Use a distribuição completa.");
         String id;
-        try(InputStream in=c.getAssets().open("model-id.txt")){id=new String(in.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8).trim();}catch(IOException e){id="legacy";}
+        try(InputStream in=c.getAssets().open("model-id.txt")){id=new String(readBytes(in),java.nio.charset.StandardCharsets.UTF_8).trim();}catch(IOException e){id="legacy";}
         File m=new File(c.getFilesDir(),"producer-"+id.replaceAll("[^a-zA-Z0-9_-]","")+".gguf");
         if(m.isFile())return m;
         File tmp=new File(c.getFilesDir(),"bundled.tmp");
@@ -27,6 +27,7 @@ final class LocalAI {
         if(!tmp.renameTo(m)){tmp.delete();throw new IOException("Falha ao preparar o modelo.");}
         return m;
     }
+    static byte[] readBytes(InputStream in)throws IOException{ByteArrayOutputStream b=new ByteArrayOutputStream();byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1)b.write(buf,0,n);return b.toByteArray();}
     static String safe(String s,int max){if(s==null)return "";s=s.replace("<|","< |").replace("|>","| >");return s.length()>max?s.substring(s.length()-max):s;}
     static String inference(Context c,String system,String user,int tokens)throws Exception{
         File binary=new File(c.getApplicationInfo().nativeLibraryDir,"libband2_llama.so"),m=bundled(c);
