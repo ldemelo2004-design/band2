@@ -19,7 +19,7 @@ import java.util.zip.*;
 
 public final class MainActivity extends Activity {
     static final int IMPORT=10, EXPORT=11, MIC=12, BACKING=13, REFERENCE=14, MODEL=15;
-    static final int BG=0xff101015, PANEL=0xff211e2b, ACCENT=0xffa78bfa, MUTED=0xffb5b0c1;
+    static final int BG=0xff101211, PANEL=0xff1b1f1c, ACCENT=0xffc7f584, MUTED=0xffa8b1a9;
     final ExecutorService worker=Executors.newSingleThreadExecutor();
     LinearLayout body, options; TextView status, report, recordingLabel, presetReport;
     Spinner styles; SeekBar count,tempo; TextView countLabel,tempoLabel;
@@ -29,7 +29,7 @@ public final class MainActivity extends Activity {
     volatile boolean busy=false; boolean recordingNow=false;
     float[] source,beat,wet,mix,backing,reference,mastered; AudioEngine.Analysis analysis;
     AudioEngine.Preset selectedPreset,previousPreset; int variants=1,selected=0; double bpm=120; String style="Emo Trap";
-    File lastSource; int beatId=-1; SeekBar tuning,voiceGain,beatGain; CheckBox useMaster,beatOnly; WaveformView waveform; MusicFeatures.Result features; AudioEngine.Instrumental stems; EditText instruction; Button editPreset,saveProject,loadProject,aiImprove; double tuneStrength=.45;
+    File lastSource; int beatId=-1; SeekBar tuning,voiceGain,beatGain; CheckBox useMaster,beatOnly; WaveformView waveform; MusicFeatures.Result features; AudioEngine.Instrumental stems; EditText instruction; Button editPreset,saveProject,loadProject,aiImprove; double tuneStrength=.45; LinearLayout[] pages=new LinearLayout[5]; Button[] nav=new Button[5]; LinearLayout workspace,assetPanel,analysisPanel,createPanel,resultPanel,productionPanel,studioExtras; TextView pageTitle,chatLog,modelStatus; Button sendChat; int currentPage=0; boolean referenceMode=false; ArrayList<String> history=new ArrayList<>(); ArrayList<AudioEngine.Preset> candidates=new ArrayList<>(); float[] previewVoice;
     @Override public void onCreate(Bundle b){
         super.onCreate(b);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);build();
         File f=new File(getFilesDir(),"latest.wav");if(f.isFile()) load(Uri.fromFile(f),false);
@@ -40,70 +40,135 @@ public final class MainActivity extends Activity {
         TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return t;
     }
     void add(LinearLayout parent,View v,int margin){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(margin);parent.addView(v,p);}
-    Button btn(String s,Runnable action){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(15);b.setTextColor(Color.WHITE);b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff453469));b.setMinHeight(dp(48));b.setOnClickListener(v->action.run());return b;}
-    LinearLayout panel(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);l.setPadding(dp(16),dp(16),dp(16),dp(16));l.setBackground(bg(PANEL,18));return l;}
+    Button btn(String s,Runnable action){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(15);b.setTextColor(0xffe8eee8);b.setBackground(bg(0xff292f2a,12));b.setPadding(dp(12),dp(10),dp(12),dp(10));b.setMinHeight(dp(46));b.setOnClickListener(v->action.run());return b;}
+    LinearLayout panel(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);l.setPadding(dp(16),dp(16),dp(16),dp(16));l.setBackground(bg(PANEL,16));return l;}
     void heading(LinearLayout p,String s){add(p,txt(s,19,Color.WHITE,true),0);}
+    Button primary(String label,Runnable action){Button b=btn(label,action);b.setBackground(bg(ACCENT,12));b.setTextColor(0xff1c2613);b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return b;}
+    void note(LinearLayout p,String s){add(p,txt(s,13,MUTED,false),6);}
+    LinearLayout column(){LinearLayout p=new LinearLayout(this);p.setOrientation(LinearLayout.VERTICAL);return p;}
+    void title(LinearLayout p,String eyebrow,String title,String description){add(p,txt(eyebrow,12,ACCENT,true),0);add(p,txt(title,30,Color.WHITE,true),6);note(p,description);}
+    void tile(LinearLayout p,String label,String description,Runnable action,boolean main){
+        LinearLayout card=panel();heading(card,label);note(card,description);add(card,main?primary("Abrir →",action):btn("Abrir →",action),12);add(p,card,12);
+    }
     void build(){
-        ScrollView sc=new ScrollView(this);sc.setFillViewport(true);sc.setBackgroundColor(BG);
-        body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);body.setPadding(dp(18),dp(14),dp(18),dp(30));sc.addView(body);setContentView(sc);
-        add(body,txt("BAND2",32,ACCENT,true),0);add(body,txt("GENESIS STUDIO  /  OFFLINE",11,MUTED,true),2);
-        add(body,txt("Transforme sua ideia em música",24,Color.WHITE,true),18);
-        add(body,txt("Grave ou importe uma voz, cantarolado ou beat. Crie uma produção original no aparelho.",14,MUTED,false),5);
-        LinearLayout p=panel();heading(p,"1  •  Sua gravação");
-        recordingLabel=txt("Nenhum áudio selecionado",14,MUTED,false);add(p,recordingLabel,8);
-        waveform=new WaveformView(this);p.addView(waveform,new LinearLayout.LayoutParams(-1,dp(72)));
-        beatOnly=new CheckBox(this);beatOnly.setText("Meu áudio é um beat (gerar apenas presets)");beatOnly.setTextColor(Color.WHITE);add(p,beatOnly,4);
-        beatOnly.setChecked(getPreferences(0).getBoolean("beatOnly",false));beatOnly.setOnCheckedChangeListener((v,checked)->{getPreferences(0).edit().putBoolean("beatOnly",checked).apply();if(!busy){stems=null;beat=wet=mix=mastered=null;selectedPreset=previousPreset=null;options.removeAllViews();presetReport.setText("Gere novas opções para este modo.");updateButtons();}});
-        record=btn("Gravar minha ideia",this::toggleRecord);add(p,record,8);
-        importButton=btn("Importar áudio",()->{if(busy||recordingNow)return;Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("audio/*").addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,IMPORT);});add(p,importButton,4);
-        add(p,btn("Importar instrumental separado",()->pick(BACKING)),4);
-        add(p,btn("Importar referência vocal",()->pick(REFERENCE)),4);
-        add(p,btn("Remover instrumental e referência",()->{if(!busy){backing=reference=null;status.setText("Referências removidas.");}}),4);
-        add(body,p,14);
-        p=panel();heading(p,"2  •  Análise musical");report=txt("BPM e tonalidade serão estimados a partir do sinal. Resultados de áudio polifônico podem ser imprecisos.",14,MUTED,false);add(p,report,8);
-        analyze=btn("Reanalisar áudio",()->{if(source!=null&&!busy)runAnalysis(source);});add(p,analyze,7);add(body,p,12);
-        p=panel();heading(p,"3  •  Criar produção");
-        add(p,txt("Estilo musical",13,MUTED,false),9);styles=new Spinner(this);
-        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Emo Trap","Funk","Drill","R&B","Pop","Boombap"});
-        styles.setAdapter(adapter);add(p,styles,3);
-        tempoLabel=txt("Tempo: 120 BPM (ajustável)",14,Color.WHITE,false);add(p,tempoLabel,12);
-        tempo=new SeekBar(this);tempo.setMax(140);tempo.setProgress(60);add(p,tempo,0);
-        tempo.setOnSeekBarChangeListener(listener(()->tempoLabel.setText("Tempo: "+(60+tempo.getProgress())+" BPM (ajustável)")));
-        countLabel=txt("Quantidade de variações: 3",14,Color.WHITE,false);add(p,countLabel,7);
-        count=new SeekBar(this);count.setMax(9);count.setProgress(2);add(p,count,0);
-        count.setOnSeekBarChangeListener(listener(()->countLabel.setText("Quantidade de variações: "+(count.getProgress()+1))));
-        tuning=slider(p,"Correção vocal (nativa)",45);voiceGain=slider(p,"Volume vocal",85);beatGain=slider(p,"Volume instrumental",65);
-        useMaster=new CheckBox(this);useMaster.setText("Masterização básica");useMaster.setTextColor(Color.WHITE);useMaster.setChecked(true);add(p,useMaster,4);
-        generate=btn("Criar beat e preset",this::generate);add(p,generate,12);
-        options=new LinearLayout(this);options.setOrientation(LinearLayout.VERTICAL);add(p,options,4);add(body,p,12);
-        p=panel();heading(p,"4  •  Escutar e comparar");
-        playDry=btn("Voz / áudio original",()->play(source,"original"));add(p,playDry,8);
-        playBeat=btn("Beat gerado",()->play(beat,"beat"));add(p,playBeat,3);
-        playWet=btn("Áudio com efeitos",()->play(wet,"vocal"));add(p,playWet,3);
-        playMix=btn("Beat + voz tratada",()->play(mix,"mix"));add(p,playMix,3);
-        add(p,btn("Parar reprodução",this::stopPlayer),3);
-        presetReport=txt("O preset aparecerá após a geração.",14,MUTED,false);add(p,presetReport,12);
-        editPreset=btn("Editar parâmetros do preset",this::editPreset);add(p,editPreset,5);
-        add(p,btn("Otimizar pelo sinal de áudio",this::optimize),4);
-        add(p,btn("Desfazer última alteração do preset",()->{if(previousPreset!=null&&!busy){AudioEngine.Preset p0=previousPreset;applyPreset(p0);}}),4);
-        add(p,btn("Escutar master",()->play(mastered,"master")),4);
-        add(p,btn("Escutar bateria",()->{if(stems!=null)play(stems.drums,"bateria");else status.setText("Disponível para instrumentais gerados.");}),3);
-        add(p,btn("Escutar baixo",()->{if(stems!=null)play(stems.bass,"baixo");else status.setText("Disponível para instrumentais gerados.");}),3);
-        add(p,btn("Escutar harmonia",()->{if(stems!=null)play(stems.harmony,"harmonia");else status.setText("Disponível para instrumentais gerados.");}),3);
-        add(p,btn("Escutar melodia",()->{if(stems!=null)play(stems.melody,"melodia");else status.setText("Disponível para instrumentais gerados.");}),3);
-        instruction=new EditText(this);instruction.setHint("Ex.: mais seco, mais quente, menos eco");instruction.setTextColor(Color.WHITE);instruction.setHintTextColor(MUTED);add(p,instruction,4);
-        add(p,btn("Aplicar comando (regras locais)",this::applyInstruction),4);
-        add(p,btn("Instalar modelo GGUF local",()->pick(MODEL)),4);
-        aiImprove=btn("Revisar com IA local",this::aiReview);add(p,aiImprove,4);
-        add(p,btn("Salvar projeto local",this::saveProject),4);add(p,btn("Abrir projeto salvo",this::openProject),4);
-        export=btn("Exportar ZIP para produção / BandLab",this::export);add(p,export,12);add(body,p,12);
-        progress=new ProgressBar(this,null,android.R.attr.progressBarStyleSmall);progress.setVisibility(View.GONE);add(body,progress,12);
-        status=txt("Pronto • processamento local • sem conta",13,MUTED,false);add(body,status,8);
-        updateButtons();
+        LinearLayout root=column();root.setBackgroundColor(BG);setContentView(root);
+        LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(dp(20),dp(10),dp(14),dp(10));
+        TextView logo=txt("BAND2",24,ACCENT,true);header.addView(logo,new LinearLayout.LayoutParams(0,-2,1));
+        Button settings=btn("Ajustes",this::settings);header.addView(settings,new LinearLayout.LayoutParams(-2,-2));root.addView(header);
+        pageTitle=txt("",12,MUTED,true);pageTitle.setPadding(dp(20),0,dp(20),dp(6));root.addView(pageTitle);
+        FrameLayout frame=new FrameLayout(this);root.addView(frame,new LinearLayout.LayoutParams(-1,0,1));
+        for(int i=0;i<5;i++){ScrollView sc=new ScrollView(this);sc.setFillViewport(true);sc.setClipToPadding(false);LinearLayout p=column();p.setPadding(dp(20),dp(10),dp(20),dp(26));sc.addView(p);frame.addView(sc,new FrameLayout.LayoutParams(-1,-1));pages[i]=p;}
+        body=pages[0];title(body,"ESTÚDIO PESSOAL","Encontre seu som.","Uma ideia, uma voz, infinitas possibilidades.");
+        tile(body,"Preset Lab","Envie um beat e receba até 10 tratamentos vocais. Não precisa gravar a voz.",()->openPreset(false),true);
+        tile(body,"Voice to Music","Cantarole ou grave uma melodia. Crie acompanhamento original em torno da sua voz.",()->showPage(2),false);
+        tile(body,"Reference Lab","Compare características tonais e dinâmicas de uma referência com sua voz.",()->openPreset(true),false);
+        tile(body,"Intelligence","Converse com o produtor musical local e peça alterações reais.",()->showPage(3),false);
+        title(pages[1],"PRESET LAB","Seu tratamento vocal.","Crie a partir de um instrumental ou de uma referência.");
+        LinearLayout mode=new LinearLayout(this);mode.setOrientation(LinearLayout.HORIZONTAL);
+        Button beatMode=btn("A partir do beat",()->openPreset(false)),refMode=btn("Referência",()->openPreset(true));mode.addView(beatMode,new LinearLayout.LayoutParams(0,-2,1));mode.addView(refMode,new LinearLayout.LayoutParams(0,-2,1));add(pages[1],mode,12);
+        title(pages[2],"STUDIO","Da voz à música.","Grave sua ideia, escolha o estilo e produza o instrumental.");
+        workspace=column();
+        assetPanel=panel();heading(assetPanel,"01 / Áudio de entrada");
+        recordingLabel=txt("Nenhum áudio selecionado",14,MUTED,false);add(assetPanel,recordingLabel,8);
+        waveform=new WaveformView(this);assetPanel.addView(waveform,new LinearLayout.LayoutParams(-1,dp(78)));
+        beatOnly=new CheckBox(this);beatOnly.setChecked(getPreferences(0).getBoolean("beatOnly",false));
+        beatOnly.setOnCheckedChangeListener((v,checked)->getPreferences(0).edit().putBoolean("beatOnly",checked).apply());
+        record=btn("Gravar minha ideia",this::toggleRecord);add(assetPanel,record,6);
+        importButton=primary("Importar áudio",()->pick(IMPORT));add(assetPanel,importButton,6);
+        add(assetPanel,btn("Vocal / faixa adicional",()->pick(BACKING)),6);
+        add(assetPanel,btn("Adicionar referência",()->pick(REFERENCE)),4);
+        add(assetPanel,btn("Limpar faixas adicionais",()->{if(!busy){backing=reference=null;previewVoice=null;status.setText("Faixas adicionais removidas.");}}),4);
+        add(workspace,assetPanel,12);
+        analysisPanel=panel();heading(analysisPanel,"02 / Análise");report=txt("Importe áudio para analisar tempo, tonalidade e distribuição espectral.",14,MUTED,false);add(analysisPanel,report,8);
+        analyze=btn("Reanalisar",()->{if(source!=null&&!busy)runAnalysis(source);});add(analysisPanel,analyze,8);add(workspace,analysisPanel,12);
+        createPanel=panel();heading(createPanel,"03 / Direção criativa");note(createPanel,"Escolha o estilo ou use a sugestão automática. O resultado é editável.");
+        styles=new Spinner(this);ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Automático","Emo Trap","Funk","Drill","R&B","Pop","Boombap"});styles.setAdapter(adapter);add(createPanel,styles,6);
+        tempoLabel=txt("Tempo: 120 BPM",14,Color.WHITE,false);add(createPanel,tempoLabel,10);tempo=new SeekBar(this);tempo.setMax(140);tempo.setProgress(60);add(createPanel,tempo,0);tempo.setOnSeekBarChangeListener(listener(()->tempoLabel.setText("Tempo: "+(60+tempo.getProgress())+" BPM")));
+        countLabel=txt("Variações: 3",14,Color.WHITE,false);add(createPanel,countLabel,5);count=new SeekBar(this);count.setMax(9);count.setProgress(2);add(createPanel,count,0);count.setOnSeekBarChangeListener(listener(()->countLabel.setText("Variações: "+(count.getProgress()+1))));
+        generate=primary("Gerar presets",this::generate);add(createPanel,generate,12);
+        options=column();add(createPanel,options,8);add(workspace,createPanel,12);
+        resultPanel=panel();heading(resultPanel,"04 / Resultado");presetReport=txt("Seu resultado aparecerá aqui.",14,MUTED,false);add(resultPanel,presetReport,10);
+        editPreset=btn("Editar cadeia de efeitos",this::editPreset);add(resultPanel,editPreset,10);
+        add(resultPanel,btn("Otimizar com medidas de áudio",this::optimize),4);
+        add(resultPanel,btn("Restaurar revisão anterior",()->{if(previousPreset!=null&&!busy)applyPreset(previousPreset);}),4);
+        aiImprove=btn("Pedir melhoria à Intelligence",()->{showPage(3);instruction.requestFocus();});add(resultPanel,aiImprove,4);
+        export=primary("Exportar resultado",this::export);add(resultPanel,export,8);
+        add(resultPanel,btn("Salvar na biblioteca",this::saveAsset),4);add(workspace,resultPanel,12);
+        productionPanel=panel();heading(productionPanel,"Escuta / A-B");
+        playDry=btn("Original",()->play(beatOnly.isChecked()&&previewVoice!=null?previewVoice:source,"original"));add(productionPanel,playDry,7);
+        playBeat=btn("Instrumental",()->play(beat,"beat"));add(productionPanel,playBeat,3);
+        playWet=btn("Vocal tratado",()->play(wet,"vocal"));add(productionPanel,playWet,3);
+        playMix=btn("Mix",()->play(mix,"mix"));add(productionPanel,playMix,3);
+        add(productionPanel,btn("Parar",this::stopPlayer),3);add(workspace,productionPanel,12);
+        studioExtras=panel();heading(studioExtras,"Mixer / produção");tuning=slider(studioExtras,"Correção vocal",45);voiceGain=slider(studioExtras,"Vocal",85);beatGain=slider(studioExtras,"Instrumental",65);
+        useMaster=new CheckBox(this);useMaster.setText("Masterização básica");useMaster.setTextColor(Color.WHITE);useMaster.setChecked(true);add(studioExtras,useMaster,4);
+        add(studioExtras,btn("Aplicar ajustes",()->{if(selectedPreset!=null)applyPreset(selectedPreset);}),5);
+        add(studioExtras,btn("Ouvir master",()->play(mastered,"master")),3);
+        add(studioExtras,btn("Faixas do instrumental",this::stemDialog),3);add(workspace,studioExtras,12);
+        LinearLayout chat=pages[3];title(chat,"INTELLIGENCE","Seu produtor musical.","Pergunte, anexe áudio ou peça alterações. O modelo local recebe medidas reais do projeto.");
+        modelStatus=txt(LocalAI.available(this)?"Modelo incluído · processamento local":"Edição sem modelo. Use BAND2 Full ou Performance.",13,MUTED,false);add(chat,modelStatus,12);
+        chatLog=txt("Nenhuma mensagem. Comece com uma pergunta sobre música.",15,Color.WHITE,false);chatLog.setPadding(dp(14),dp(14),dp(14),dp(14));chatLog.setBackground(bg(PANEL,14));chatLog.setTextIsSelectable(true);add(chat,chatLog,12);
+        add(chat,btn("Anexar beat",()->{if(!busy){beatOnly.setChecked(true);pick(IMPORT);}}),8);
+        instruction=new EditText(this);instruction.setHint("Converse com seu produtor…");instruction.setTextColor(Color.WHITE);instruction.setHintTextColor(MUTED);instruction.setMinLines(2);instruction.setMaxLines(5);instruction.setPadding(dp(12),dp(10),dp(12),dp(10));instruction.setBackground(bg(PANEL,12));add(chat,instruction,8);
+        sendChat=primary("Enviar",this::chat);add(chat,sendChat,6);add(chat,btn("Nova conversa",()->{if(!busy){history.clear();persistChat();chatLog.setText("Nova conversa.");}}),5);
+        restoreChat();
+        title(pages[4],"BIBLIOTECA","Seu trabalho.","Presets e projetos salvos neste aparelho.");
+        add(pages[4],btn("Abrir projeto anterior",()->{showPage(2);openProject();}),12);
+        progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setIndeterminate(true);progress.setVisibility(View.GONE);root.addView(progress,new LinearLayout.LayoutParams(-1,dp(3)));
+        status=txt("Pronto · offline",12,MUTED,false);status.setPadding(dp(20),dp(5),dp(20),dp(5));root.addView(status);
+        LinearLayout bar=new LinearLayout(this);bar.setPadding(dp(5),dp(5),dp(5),dp(5));bar.setBackgroundColor(0xff191d19);
+        String[] labels={"Início","Presets","Studio","IA","Biblioteca"};String[] glyph={"⌂","≡","▥","✦","▤"};
+        for(int i=0;i<5;i++){final int n=i;nav[i]=btn(glyph[i]+"\n"+labels[i],()->showPage(n));nav[i].setTextSize(11);nav[i].setPadding(dp(2),dp(5),dp(2),dp(5));bar.addView(nav[i],new LinearLayout.LayoutParams(0,dp(58),1));}
+        root.addView(bar);showPage(0);updateButtons();
+    }
+    void showPage(int n){
+        currentPage=n;for(int i=0;i<5;i++){((View)pages[i].getParent()).setVisibility(i==n?View.VISIBLE:View.GONE);nav[i].setTextColor(i==n?ACCENT:MUTED);nav[i].setBackground(bg(i==n?0xff293323:0xff191d19,10));}
+        String[] labels={"HOME","PRESET LAB","STUDIO","INTELLIGENCE","LIBRARY"};pageTitle.setText(labels[n]);
+        if(n==1||n==2){if(workspace.getParent()!=null)((android.view.ViewGroup)workspace.getParent()).removeView(workspace);add(pages[n],workspace,0);configureWorkspace();}
+        if(n==4)refreshLibrary();
+    }
+    void openPreset(boolean ref){referenceMode=ref;showPage(1);}
+    void configureWorkspace(){
+        boolean lab=currentPage==1;boolean wantBeat=lab&&!referenceMode;
+        if(beatOnly.isChecked()!=wantBeat){beatOnly.setChecked(wantBeat);selectedPreset=previousPreset=null;beat=wet=mix=mastered=null;stems=null;candidates.clear();options.removeAllViews();presetReport.setText("Gere um resultado para este fluxo.");}
+        importButton.setText(wantBeat?"Importar beat":lab?"Importar vocal seco":"Importar ideia vocal");
+        record.setVisibility(wantBeat?View.GONE:View.VISIBLE);generate.setText(wantBeat?"Gerar presets para o beat":lab?"Reconstruir tratamento":"Criar instrumentais");
+        studioExtras.setVisibility(lab?View.GONE:View.VISIBLE);updateButtons();
+    }
+    void settings(){new android.app.AlertDialog.Builder(this).setTitle("BAND2 / Ajustes").setMessage("Processamento local. Modelo: "+(LocalAI.available(this)?"incluído":"não incluído nesta edição")+"\nÁudio atual: mono 22,05 kHz, até 120 segundos.\nNenhuma conta ou API paga.").setPositiveButton("Fechar",null).show();}
+    void stemDialog(){if(stems==null){status.setText("Gere um instrumental primeiro.");return;}String[] names={"Bateria","Baixo","Harmonia","Melodia"};new android.app.AlertDialog.Builder(this).setTitle("Faixas geradas").setItems(names,(d,i)->play(new float[][]{stems.drums,stems.bass,stems.harmony,stems.melody}[i],names[i])).show();}
+    void saveAsset(){
+        if(selectedPreset==null||busy)return;
+        if(!beatOnly.isChecked()){saveProject();return;}
+        try{File dir=new File(getFilesDir(),"presets");dir.mkdirs();File f=new File(dir,System.currentTimeMillis()+".json");try(Writer w=new FileWriter(f)){w.write(StudioDSP.json(selectedPreset));}status.setText("Preset salvo na biblioteca.");}catch(Exception e){status.setText("Falha ao salvar: "+e.getMessage());}
+    }
+    void refreshLibrary(){
+        LinearLayout p=pages[4];while(p.getChildCount()>4)p.removeViewAt(p.getChildCount()-1);
+        File dir=new File(getFilesDir(),"presets");File[] files=dir.listFiles((f,n)->n.endsWith(".json"));
+        if(files==null||files.length==0){note(p,"Nenhum preset salvo.");return;}Arrays.sort(files,Comparator.comparing(File::getName).reversed());
+        for(File f:files){String when=new java.text.SimpleDateFormat("dd/MM HH:mm",Locale.getDefault()).format(new Date(f.lastModified()));add(p,btn("Preset · "+when,()->{try{String s=new String(java.nio.file.Files.readAllBytes(f.toPath()),java.nio.charset.StandardCharsets.UTF_8);AudioEngine.Preset saved=StudioDSP.parse(s);new android.app.AlertDialog.Builder(this).setTitle("Preset salvo").setMessage(saved.guide()).setPositiveButton("Copiar",(d,x)->{android.content.ClipboardManager cb=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);cb.setPrimaryClip(ClipData.newPlainText("BAND2",saved.guide()));}).setNegativeButton("Fechar",null).show();}catch(Exception e){status.setText("Preset inválido.");}}),7);}
+    }
+    void persistChat(){getPreferences(0).edit().putString("chat",new org.json.JSONArray(history).toString()).apply();}
+    void restoreChat(){try{org.json.JSONArray a=new org.json.JSONArray(getPreferences(0).getString("chat","[]"));for(int i=0;i<a.length();i++)history.add(a.getString(i));refreshChat();}catch(Exception ignored){}}
+    void refreshChat(){if(!history.isEmpty())chatLog.setText(String.join("\n\n",history));}
+    void chat(){
+        if(busy||recordingNow)return;String prompt=instruction.getText().toString().trim();if(prompt.isEmpty())return;
+        if(!LocalAI.available(this)){status.setText("Instale a distribuição completa com IA incluída.");return;}
+        instruction.setText("");history.add("Você\n"+prompt);refreshChat();persistChat();
+        final String context=analysis==null?"No audio attached":("BPM "+analysis.bpm+"; key "+analysis.key()+"; "+(features==null?"":features.summary())+"; source "+(beatOnly.isChecked()?"instrumental, no measured vocal":"vocal")+"; current preset "+(selectedPreset==null?"none":StudioDSP.json(selectedPreset))+"; style "+style);
+        final String recent=String.join("\n",history.subList(Math.max(0,history.size()-6),history.size()));
+        task("IA local está processando…",()->{
+            LocalAI.Reply r=LocalAI.converse(this,context,recent);
+            runOnUiThread(()->{history.add("BAND2\n"+r.message);refreshChat();persistChat();state(false,"Resposta da IA recebida.");
+                if(r.action.equals("preset")&&selectedPreset!=null&&r.values!=null){try{double[] v=StudioDSP.values(selectedPreset);String[] keys={"highPass","threshold","ratio","drive","delayMix","reverbMix","delayMs"};for(int i=0;i<keys.length;i++)if(r.values.has(keys[i]))v[i]=r.values.getDouble(keys[i]);applyPreset(StudioDSP.valid(selectedPreset.name+" • IA",v));}catch(Exception e){status.setText("Alteração inválida. Preset preservado.");}}
+                else if(r.action.equals("generate")&&analysis!=null){if(r.count>=1&&r.count<=10)count.setProgress(r.count-1);if(r.bpm>=60&&r.bpm<=200)tempo.setProgress(r.bpm-60);if(r.style!=null)for(int i=0;i<styles.getCount();i++)if(r.style.equalsIgnoreCase(String.valueOf(styles.getItemAtPosition(i))))styles.setSelection(i);generate();}
+                else if(!r.action.equals("none"))status.setText("Ação não disponível neste contexto.");
+            });
+        });
     }
     SeekBar.OnSeekBarChangeListener listener(Runnable r){return new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar s,int p,boolean u){r.run();}public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}};}
     void updateButtons(){
-        boolean ok=!busy&&!recordingNow;importButton.setEnabled(ok);record.setEnabled(!busy);
+        boolean ok=!busy&&!recordingNow;importButton.setEnabled(ok);record.setEnabled(!busy);if(sendChat!=null)sendChat.setEnabled(ok);
         analyze.setEnabled(ok&&source!=null);generate.setEnabled(ok&&analysis!=null);
         playDry.setEnabled(ok&&source!=null);playBeat.setEnabled(ok&&beat!=null);playWet.setEnabled(ok&&wet!=null);playMix.setEnabled(ok&&mix!=null);export.setEnabled(ok&&selectedPreset!=null);beatOnly.setEnabled(ok);editPreset.setEnabled(ok&&selectedPreset!=null);aiImprove.setEnabled(ok&&selectedPreset!=null);
         for(int i=0;i<options.getChildCount();i++)options.getChildAt(i).setEnabled(ok);
@@ -142,7 +207,7 @@ public final class MainActivity extends Activity {
     }
     void runAnalysis(float[] a){task("Analisando…",()->{AudioEngine.Analysis result=AudioEngine.analyze(a);MusicFeatures.Result f=MusicFeatures.analyze(a);runOnUiThread(()->{features=f;setSource(a,result);});});}
     void setSource(float[] a,AudioEngine.Analysis r){
-        source=a;analysis=r;waveform.setAudio(a);beat=wet=mix=mastered=null;selectedPreset=previousPreset=null;options.removeAllViews();
+        source=a;analysis=r;stems=null;previewVoice=null;candidates.clear();waveform.setAudio(a);beat=wet=mix=mastered=null;selectedPreset=previousPreset=null;options.removeAllViews();
         recordingLabel.setText(String.format(Locale.US,"Áudio carregado • %.1f s • mono 22,05 kHz",a.length/(double)AudioEngine.SR));
         String key=r.notes.isEmpty()?"Indeterminada":r.key()+(r.keyConfidence<.12?" (baixa confiança)":" (estimativa)");
         String t=r.bpm>0?String.format(Locale.US,"%.1f BPM (confiança %.2f)",r.bpm,r.tempoConfidence):"Indeterminado — escolha um BPM";
@@ -153,19 +218,18 @@ public final class MainActivity extends Activity {
     }
     void generate(){
         if(analysis==null||busy)return;
-        variants=count.getProgress()+1;style=String.valueOf(styles.getSelectedItem());bpm=60+tempo.getProgress();
-        options.removeAllViews();
-        for(int i=0;i<variants;i++){final int index=i;add(options,btn("Versão "+(i+1)+" • gerar / escutar",()->render(index)),2);}
+        variants=count.getProgress()+1;style=String.valueOf(styles.getSelectedItem());if(style.equals("Automático"))style=PresetLab.suggest(analysis,features);bpm=60+tempo.getProgress();
+        options.removeAllViews();candidates.clear();if(beatOnly.isChecked())candidates.addAll(PresetLab.create(analysis,features,style,bpm,variants));
+        for(int i=0;i<variants;i++){final int index=i;String name=beatOnly.isChecked()?candidates.get(i).name:"Instrumental "+(i+1);add(options,btn(name+" →",()->render(index)),4);}
         render(0);
     }
     void render(int index){
         if(source==null||busy)return;
+        if(currentPage==1&&referenceMode&&reference==null){status.setText("Adicione uma referência para comparar.");return;}
         if(beatOnly.isChecked()){
-            AudioEngine.Preset p=AudioEngine.preset(analysis,style,index);double[] v=StudioDSP.values(p);
-            v[1]=-18;v[6]=30000/bpm;if(features!=null){v[0]=AudioEngine.clip(70+features.lowRatio*90,65,160);v[5]*=1-features.midRatio*.45;}
-            selectedPreset=StudioDSP.valid(p.name+" • sugestão para beat",v);selected=index;beat=source;wet=mix=mastered=null;
-            presetReport.setText(selectedPreset.guide()+"\n"+StudioDSP.bandlab(selectedPreset,analysis)+"\nSem vocal: parâmetros de compressão são pontos de partida. Importe voz separada para avaliação audível.");
-            state(false,"Preset sugerido sem processar o instrumental.");return;
+            selectedPreset=candidates.isEmpty()?PresetLab.create(analysis,features,style,bpm,1).get(0):candidates.get(index);selected=index;beat=source;wet=mix=mastered=null;
+            presetReport.setText(PresetLab.explain(selectedPreset,analysis,features)+"\n"+StudioDSP.bandlab(selectedPreset,analysis)+"\nSem vocal: parâmetros de compressão são pontos de partida. Importe voz separada para avaliação audível.");
+            state(false,"Preset sugerido sem processar o instrumental.");if(previewVoice!=null)renderPresetVoice(selectedPreset);return;
         }
         final float[] s=source;final AudioEngine.Analysis a=analysis;final String genre=style;final double tempoValue=bpm;final float[] ext=backing,ref=reference;final double strength=tuning.getProgress()/100.0,vg=voiceGain.getProgress()/100.0,bg=beatGain.getProgress()/100.0;final boolean master=useMaster.isChecked();
         task("Sintetizando instrumental e aplicando efeitos…",()->{
@@ -176,6 +240,7 @@ public final class MainActivity extends Activity {
             runOnUiThread(()->{stems=parts;beat=b;wet=w;mix=m;mastered=finalMaster;selectedPreset=chosen;selected=index;presetReport.setText("Versão "+(index+1)+"\n"+chosen.guide()+"\n"+StudioDSP.bandlab(chosen,a));state(false,"Versão "+(index+1)+" pronta. Compare as faixas.");});
         });
     }
+    void renderPresetVoice(AudioEngine.Preset p){final float[] v=previewVoice,b=source;task("Renderizando vocal de teste…",()->{AudioEngine.Analysis va=AudioEngine.analyze(v);if(features!=null){va.root=features.root;va.minor=features.minor;}float[] w=AudioEngine.process(StudioDSP.tune(v,va,.45),p),m=StudioDSP.mix(w,b,.85,.65);runOnUiThread(()->{wet=w;mix=m;mastered=StudioDSP.master(m);state(false,"Prévia vocal disponível.");});});}
     void stopPlayer(){if(player!=null){try{player.release();}catch(Exception ignored){}player=null;}}
     void play(float[] data,String label){
         if(data==null||busy||recordingNow)return;
@@ -186,7 +251,7 @@ public final class MainActivity extends Activity {
     }
     void export(){if(selectedPreset==null||busy)return;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip").putExtra(Intent.EXTRA_TITLE,"BAND2-producao.zip");startActivityForResult(i,EXPORT);}
     void writeExport(Uri uri){
-        if(selectedPreset==null)return;final float[] s=source,b=beat,w=wet,m=mix,ms=mastered;final AudioEngine.Preset p=selectedPreset;final AudioEngine.Instrumental parts=stems;final double t=bpm;final String genre=style;
+        if(selectedPreset==null)return;final float[] s=beatOnly.isChecked()&&previewVoice!=null?previewVoice:source,b=beat,w=wet,m=mix,ms=mastered;final AudioEngine.Preset p=selectedPreset;final AudioEngine.Instrumental parts=stems;final double t=bpm;final String genre=style;
         task("Exportando faixas alinhadas…",()->{
             OutputStream stream=getContentResolver().openOutputStream(uri,"w");if(stream==null)throw new IOException("Destino indisponível.");
             try(ZipOutputStream zip=new ZipOutputStream(new BufferedOutputStream(stream))){
@@ -199,12 +264,12 @@ public final class MainActivity extends Activity {
         });
     }
     static void putWav(ZipOutputStream z,String name,float[] data)throws IOException{z.putNextEntry(new ZipEntry(name));AudioEngine.wav(z,data);z.closeEntry();}
-    @Override protected void onActivityResult(int req,int res,Intent d){super.onActivityResult(req,res,d);if(res!=RESULT_OK||d==null||d.getData()==null)return;if(req==IMPORT)load(d.getData(),true);if(req==EXPORT)writeExport(d.getData());if(req==BACKING||req==REFERENCE){final Uri u=d.getData();task("Analisando faixa adicional…",()->{float[] x=AudioIO.decode(this,u);runOnUiThread(()->{if(req==BACKING)backing=x;else reference=x;state(false,req==BACKING?"Instrumental importado. Gere novamente.":"Referência importada. Gere novamente.");});});}if(req==MODEL){final Uri u=d.getData();task("Importando modelo local…",()->{LocalAI.install(this,u);runOnUiThread(()->state(false,"Modelo importado. Use Revisar com IA local."));});}}
+    @Override protected void onActivityResult(int req,int res,Intent d){super.onActivityResult(req,res,d);if(res!=RESULT_OK||d==null||d.getData()==null)return;if(req==IMPORT)load(d.getData(),true);if(req==EXPORT)writeExport(d.getData());if(req==BACKING||req==REFERENCE){final Uri u=d.getData();task("Analisando faixa adicional…",()->{float[] x=AudioIO.decode(this,u);runOnUiThread(()->{if(req==BACKING){if(beatOnly.isChecked())previewVoice=x;else backing=x;}else reference=x;state(false,req==BACKING?"Instrumental importado. Gere novamente.":"Referência importada. Gere novamente.");});});}if(req==MODEL){final Uri u=d.getData();task("Importando modelo local…",()->{LocalAI.install(this,u);runOnUiThread(()->state(false,"Modelo importado. Use Revisar com IA local."));});}}
     SeekBar slider(LinearLayout p,String title,int value){TextView l=txt(title+": "+value+"%",13,MUTED,false);add(p,l,8);SeekBar s=new SeekBar(this);s.setMax(100);s.setProgress(value);s.setOnSeekBarChangeListener(listener(()->l.setText(title+": "+s.getProgress()+"%")));add(p,s,0);return s;}
     void pick(int code){if(busy||recordingNow)return;Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType(code==MODEL?"*/*":"audio/*").addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,code);}
     void applyPreset(AudioEngine.Preset p){
         if(source==null||beat==null||busy||recordingNow)return;
-        if(beatOnly.isChecked()){previousPreset=selectedPreset;selectedPreset=p;presetReport.setText(p.guide()+"\n"+StudioDSP.bandlab(p,analysis)+"\nSugestão sem vocal de teste.");state(false,"Preset atualizado.");return;}
+        if(beatOnly.isChecked()){previousPreset=selectedPreset;selectedPreset=p;presetReport.setText(PresetLab.explain(p,analysis,features)+"\n"+StudioDSP.bandlab(p,analysis));state(false,"Preset atualizado.");if(previewVoice!=null)renderPresetVoice(p);return;}
         final float[] s=source,b=beat;final AudioEngine.Analysis a=analysis;final double strength=tuning.getProgress()/100.0,vg=voiceGain.getProgress()/100.0,bg=beatGain.getProgress()/100.0;final boolean master=useMaster.isChecked();
         task("Renderizando preset atualizado…",()->{float[] w=AudioEngine.process(StudioDSP.tune(s,a,strength),p),m=StudioDSP.mix(w,b,vg,bg),ms=master?StudioDSP.master(m):m;
             runOnUiThread(()->{previousPreset=selectedPreset;selectedPreset=p;wet=w;mix=m;mastered=ms;presetReport.setText(p.guide()+"\n"+StudioDSP.bandlab(p,a));state(false,"Preset atualizado.");});});
@@ -217,7 +282,7 @@ public final class MainActivity extends Activity {
         ScrollView scroll=new ScrollView(this);scroll.addView(p);
         new android.app.AlertDialog.Builder(this).setTitle("Editar preset").setView(scroll).setNegativeButton("Cancelar",null).setPositiveButton("Aplicar",(d,w)->{try{double[] v=new double[7];for(int i=0;i<7;i++)v[i]=Double.parseDouble(fields[i].getText().toString().replace(',','.'));applyPreset(StudioDSP.valid(old.name,v));}catch(Exception e){status.setText("Parâmetros inválidos.");}}).show();
     }
-    void optimize(){if(selectedPreset==null||busy||recordingNow)return;if(beatOnly.isChecked()){status.setText("A otimização medida precisa de uma gravação vocal.");return;}final AudioEngine.Preset p=selectedPreset;final float[] s=source;task("Avaliando dinâmica e brilho…",()->{AudioEngine.Preset revised=StudioDSP.optimize(s,p);runOnUiThread(()->{state(false,"Análise concluída.");applyPreset(revised);});});}
+    void optimize(){if(selectedPreset==null||busy||recordingNow)return;if(beatOnly.isChecked()&&previewVoice==null){status.setText("A otimização medida precisa de uma gravação vocal.");return;}final AudioEngine.Preset p=selectedPreset;final float[] s=beatOnly.isChecked()?previewVoice:source;task("Avaliando dinâmica e brilho…",()->{AudioEngine.Preset revised=StudioDSP.optimize(s,p);runOnUiThread(()->{state(false,"Análise concluída.");applyPreset(revised);});});}
     void applyInstruction(){if(selectedPreset==null||busy||recordingNow)return;String cmd=instruction.getText().toString();AudioEngine.Preset p=StudioDSP.command(selectedPreset,cmd);if(p==selectedPreset){status.setText("Comando não reconhecido pelas regras locais. Use a IA com modelo instalado ou edite o preset.");return;}applyPreset(p);}
     void aiReview(){
         if(selectedPreset==null||busy||recordingNow)return;final AudioEngine.Preset old=selectedPreset;final String cmd=instruction.getText().toString();
