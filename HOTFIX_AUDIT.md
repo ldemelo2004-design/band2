@@ -1,0 +1,3 @@
+# Recovery hotfix
+Pages returned HTTP 404 at configure-pages, not a browser build failure. Attempt official Pages enablement; repository settings may still require manual activation.
+Native changes: file URI decoder, 300-second input limit and adaptive allocation, separate beat analysis avoids expensive monophonic pitch loops, preserves extra tracks on reanalysis, candidate revisions persist in active list, reports OOM. Web: stable workflow state, fixed-resolution onset timing for longer audio, guard unsupported WebGPU, storage errors. Physical-device reports require actual error details. No claims of device-level validation.

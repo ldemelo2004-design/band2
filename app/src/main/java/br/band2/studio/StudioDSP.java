@@ -103,7 +103,7 @@ final class StudioDSP {
         return y;
     }
     static String bandlab(AudioEngine.Preset p,AudioEngine.Analysis a){
-        return String.format(Locale.US,"\nBANDLAB — equivalentes aproximados (confirme no aplicativo):\nAutoPitch: tonalidade %s; intensidade a gosto.\nGraphic EQ: reduza 100 Hz para aproximar o passa-altas (não idêntico).\nStudio Reverb: Mix %.0f%% como ponto de partida.\nFBK Compressor e Delay/D-Delay Pro: ajuste pela redução de ganho e tempo desejados, se disponíveis.\nNão há importação automática verificada. Parâmetros e disponibilidade gratuita podem variar.\nFontes: bandlab.com/fx e help.bandlab.com/hc/en-us/articles/360034710974",a.notes.isEmpty()?"indeterminada":a.key(),p.reverbMix*100);
+        return String.format(Locale.US,"\nBANDLAB — equivalentes aproximados (confirme no aplicativo):\nAutoPitch: tonalidade %s; intensidade a gosto.\nGraphic EQ: reduza 100 Hz para aproximar o passa-altas (não idêntico).\nStudio Reverb: Mix %.0f%% como ponto de partida.\nFBK Compressor e Delay/D-Delay Pro: ajuste pela redução de ganho e tempo desejados, se disponíveis.\nNão há importação automática verificada. Parâmetros e disponibilidade gratuita podem variar.\nFontes: bandlab.com/fx e help.bandlab.com/hc/en-us/articles/360034710974",a.notes.isEmpty()&&a.keyConfidence<.04?"indeterminada":a.key(),p.reverbMix*100);
     }
     static String json(AudioEngine.Preset p){return String.format(Locale.US,"{\"schema\":1,\"highPass\":%.4f,\"threshold\":%.4f,\"ratio\":%.4f,\"drive\":%.4f,\"delayMix\":%.4f,\"reverbMix\":%.4f,\"delayMs\":%.4f}",p.highPass,p.threshold,p.ratio,p.drive,p.delayMix,p.reverbMix,p.delayMs);}
     static AudioEngine.Preset parse(String s)throws Exception{

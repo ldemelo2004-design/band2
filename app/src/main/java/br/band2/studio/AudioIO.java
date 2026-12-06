@@ -11,16 +11,16 @@ final class AudioIO {
     static float[] decode(Context ctx,Uri uri)throws IOException{
         MediaExtractor ex=new MediaExtractor();MediaCodec codec=null;
         try{
-            ex.setDataSource(ctx,uri,null);MediaFormat fmt=null;
+            if("file".equals(uri.getScheme()))ex.setDataSource(uri.getPath());else ex.setDataSource(ctx,uri,null);MediaFormat fmt=null;
             for(int i=0;i<ex.getTrackCount();i++){
                 MediaFormat f=ex.getTrackFormat(i);
                 if(f.getString(MediaFormat.KEY_MIME).startsWith("audio/")){fmt=f;ex.selectTrack(i);break;}
             }
             if(fmt==null)throw new IOException("Nenhuma faixa de áudio.");
-            if(fmt.containsKey(MediaFormat.KEY_DURATION)&&fmt.getLong(MediaFormat.KEY_DURATION)>AudioEngine.MAX_SECONDS*1000000L)throw new IOException("Esta versão aceita até 120 segundos por arquivo.");
+            if(fmt.containsKey(MediaFormat.KEY_DURATION)&&fmt.getLong(MediaFormat.KEY_DURATION)>AudioEngine.MAX_SECONDS*1000000L)throw new IOException("Esta versão aceita até 300 segundos por arquivo.");
             int rate=fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE),ch=fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT),encoding=2;
             codec=MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME));codec.configure(fmt,null,null,0);codec.start();
-            float[] out=new float[AudioEngine.SR*AudioEngine.MAX_SECONDS];int len=0;
+            int limit=AudioEngine.SR*AudioEngine.MAX_SECONDS;float[] out=new float[Math.min(limit,AudioEngine.SR*15)];int len=0;
             double next=0;long sourceIndex=0;boolean inputDone=false,done=false;
             MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
             int idle=0;
@@ -45,7 +45,7 @@ final class AudioIO {
                         while(b.remaining()>=bytes*ch){
                             double sum=0;for(int c=0;c<ch;c++)sum+=encoding==4?b.getFloat():b.getShort()/32768f;
                             while(next<=sourceIndex){
-                                if(len>=out.length)throw new IOException("Áudio acima do limite de 120 segundos.");
+                                if(len>=limit)throw new IOException("Áudio acima do limite de 300 segundos.");if(len>=out.length)out=Arrays.copyOf(out,Math.min(limit,out.length+Math.max(AudioEngine.SR,out.length/2)));
                                 out[len++]=(float)(sum/ch);next+=rate/(double)AudioEngine.SR;
                             }
                             sourceIndex++;

@@ -5,7 +5,7 @@ import java.io.*;
 
 public final class AudioEngine {
     public static final int SR=22050;
-    public static final int MAX_SECONDS=120;
+    public static final int MAX_SECONDS=300;
     static final String[] NAMES={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
     static final int[] MAJ={0,2,4,5,7,9,11}, MIN={0,2,3,5,7,8,10};
     public static final class Note {
@@ -48,7 +48,8 @@ public final class AudioEngine {
         }
         return 0;
     }
-    public static Analysis analyze(float[] a){
+    public static Analysis analyze(float[] a){return analyze(a,true);}
+    public static Analysis analyze(float[] a,boolean monophonic){
         if(a.length<SR/4)throw new IllegalArgumentException("Áudio muito curto.");
         Analysis out=new Analysis(); double sq=0, diff=0;
         for(int i=0;i<a.length;i++){sq+=a[i]*a[i];out.peak=Math.max(out.peak,Math.abs(a[i]));if(i>0)diff+=Math.abs(a[i]-a[i-1]);}
@@ -61,7 +62,7 @@ public final class AudioEngine {
             int pos=f*hop; double e=0;
             for(int j=pos;j<Math.min(a.length,pos+hop);j++)e+=a[j]*a[j];
             e=Math.log1p(100*Math.sqrt(e/hop));onset[f]=Math.max(0,e-prev);prev=e;
-            double p=pitch(a,pos,win); int m=p>0?midi(p):-1;
+            double p=monophonic?pitch(a,pos,win):0; int m=p>0?midi(p):-1;
             if(m>=0)chroma[Math.floorMod(m,12)]++;
             if(m!=last){
                 if(last>=0 && count>=4)out.notes.add(new Note(begin,f*hop/(double)SR,last));
