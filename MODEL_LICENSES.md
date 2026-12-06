@@ -1,0 +1,2 @@
+# Model and runtime
+Optional AI Full workflow cross-compiles llama.cpp b9354 (MIT) and embeds ggml-org/Qwen3-0.6B-GGUF Q4_0 (Apache-2.0), 429 MB. SHA-256 da2572f16c06133561ce56accaa822216f2391ef4d37fba427801cd6736417d4. Source https://huggingface.co/ggml-org/Qwen3-0.6B-GGUF/blob/main/Qwen3-0.6B-Q4_0.gguf . Runtime and model license included during build. ARM64 only for AI Full. Base APK does not contain inference. Actual device execution and model quality not yet validated. Local model uses extracted DSP features, not raw audio.

@@ -10,7 +10,21 @@ final class StudioDSP {
         double p=Math.atan2(y,x)/(2*Math.PI)*q;return p<0?p+q:p;
     }
     // Smooth, bounded timing correction anchored to detected vocal phrase starts.
-    static double grid(AudioEngine.Analysis a,double t,double anchor,double q){return (t-anchor)/q;}
+    static final class Grid {
+        final double[] times,beats;
+        Grid(AudioEngine.Analysis a,double anchor,double q){
+            ArrayList<Double> t=new ArrayList<>(),b=new ArrayList<>();
+            t.add(anchor);b.add(0.0);double last=anchor,lb=0;
+            for(AudioEngine.Note n:a.notes){
+                double pos=(n.start-anchor)/q, target=Math.rint(pos);
+                if(n.start-last<q*2||target-lb<2||Math.abs(target-pos)>.23)continue;
+                double slope=(n.start-last)/((target-lb)*q);if(slope<.86||slope>1.14)continue;
+                t.add(n.start);b.add(target);last=n.start;lb=target;
+            }
+            times=new double[t.size()];beats=new double[t.size()];for(int i=0;i<t.size();i++){times[i]=t.get(i);beats[i]=b.get(i);}
+        }
+        double at(double time,double q){int i=Arrays.binarySearch(times,time);if(i>=0)return beats[i];i=-i-2;if(i<0)return(time-times[0])/q;if(i>=times.length-1)return beats[i]+(time-times[i])/q;return beats[i]+(time-times[i])*(beats[i+1]-beats[i])/(times[i+1]-times[i]);}
+    }
     static int nearest(int midi,AudioEngine.Analysis a){
         int[] scale=a.minor?AudioEngine.MIN:AudioEngine.MAJ;
         int best=midi,dist=100;

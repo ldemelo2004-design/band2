@@ -28,7 +28,7 @@ public final class MainActivity extends Activity {
     MediaRecorder recorder; MediaPlayer player; File recording;
     volatile boolean busy=false; boolean recordingNow=false;
     float[] source,beat,wet,mix,backing,reference,mastered; AudioEngine.Analysis analysis;
-    AudioEngine.Preset selectedPreset; int variants=1,selected=0; double bpm=120; String style="Emo Trap";
+    AudioEngine.Preset selectedPreset,previousPreset; int variants=1,selected=0; double bpm=120; String style="Emo Trap";
     File lastSource; int beatId=-1; SeekBar tuning,voiceGain,beatGain; CheckBox useMaster; EditText instruction; Button editPreset,saveProject,loadProject,aiImprove; double tuneStrength=.45;
     @Override public void onCreate(Bundle b){
         super.onCreate(b);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);build();
@@ -82,6 +82,8 @@ public final class MainActivity extends Activity {
         presetReport=txt("O preset aparecerá após a geração.",14,MUTED,false);add(p,presetReport,12);
         editPreset=btn("Editar parâmetros do preset",this::editPreset);add(p,editPreset,5);
         add(p,btn("Otimizar pelo sinal de áudio",this::optimize),4);
+        add(p,btn("Desfazer última alteração do preset",()->{if(previousPreset!=null&&!busy){AudioEngine.Preset p0=previousPreset;applyPreset(p0);}}),4);
+        add(p,btn("Escutar master",()->play(mastered,"master")),4);
         instruction=new EditText(this);instruction.setHint("Ex.: mais seco, mais quente, menos eco");instruction.setTextColor(Color.WHITE);instruction.setHintTextColor(MUTED);add(p,instruction,4);
         add(p,btn("Aplicar comando (regras locais)",this::applyInstruction),4);
         add(p,btn("Instalar modelo GGUF local",()->pick(MODEL)),4);
@@ -132,7 +134,7 @@ public final class MainActivity extends Activity {
     }
     void runAnalysis(float[] a){task("Analisando…",()->{AudioEngine.Analysis result=AudioEngine.analyze(a);runOnUiThread(()->setSource(a,result));});}
     void setSource(float[] a,AudioEngine.Analysis r){
-        source=a;analysis=r;beat=wet=mix=mastered=null;selectedPreset=null;options.removeAllViews();
+        source=a;analysis=r;beat=wet=mix=mastered=null;selectedPreset=previousPreset=null;options.removeAllViews();
         recordingLabel.setText(String.format(Locale.US,"Áudio carregado • %.1f s • mono 22,05 kHz",a.length/(double)AudioEngine.SR));
         String key=r.notes.isEmpty()?"Indeterminada":r.key()+(r.keyConfidence<.12?" (baixa confiança)":" (estimativa)");
         String t=r.bpm>0?String.format(Locale.US,"%.1f BPM (confiança %.2f)",r.bpm,r.tempoConfidence):"Indeterminado — escolha um BPM";
@@ -186,7 +188,7 @@ public final class MainActivity extends Activity {
         if(source==null||beat==null||busy||recordingNow)return;
         final float[] s=source,b=beat;final AudioEngine.Analysis a=analysis;final double strength=tuning.getProgress()/100.0,vg=voiceGain.getProgress()/100.0,bg=beatGain.getProgress()/100.0;final boolean master=useMaster.isChecked();
         task("Renderizando preset atualizado…",()->{float[] w=AudioEngine.process(StudioDSP.tune(s,a,strength),p),m=StudioDSP.mix(w,b,vg,bg),ms=master?StudioDSP.master(m):m;
-            runOnUiThread(()->{selectedPreset=p;wet=w;mix=m;mastered=ms;presetReport.setText(p.guide()+"\n"+StudioDSP.bandlab(p,a));state(false,"Preset atualizado.");});});
+            runOnUiThread(()->{previousPreset=selectedPreset;selectedPreset=p;wet=w;mix=m;mastered=ms;presetReport.setText(p.guide()+"\n"+StudioDSP.bandlab(p,a));state(false,"Preset atualizado.");});});
     }
     void editPreset(){
         if(selectedPreset==null||busy||recordingNow)return;AudioEngine.Preset old=selectedPreset;LinearLayout p=panel();
@@ -196,7 +198,7 @@ public final class MainActivity extends Activity {
         ScrollView scroll=new ScrollView(this);scroll.addView(p);
         new android.app.AlertDialog.Builder(this).setTitle("Editar preset").setView(scroll).setNegativeButton("Cancelar",null).setPositiveButton("Aplicar",(d,w)->{try{double[] v=new double[7];for(int i=0;i<7;i++)v[i]=Double.parseDouble(fields[i].getText().toString().replace(',','.'));applyPreset(StudioDSP.valid(old.name,v));}catch(Exception e){status.setText("Parâmetros inválidos.");}}).show();
     }
-    void optimize(){if(selectedPreset==null||busy||recordingNow)return;applyPreset(StudioDSP.optimize(source,selectedPreset));}
+    void optimize(){if(selectedPreset==null||busy||recordingNow)return;final AudioEngine.Preset p=selectedPreset;final float[] s=source;task("Avaliando dinâmica e brilho…",()->{AudioEngine.Preset revised=StudioDSP.optimize(s,p);runOnUiThread(()->{state(false,"Análise concluída.");applyPreset(revised);});});}
     void applyInstruction(){if(selectedPreset==null||busy||recordingNow)return;String cmd=instruction.getText().toString();AudioEngine.Preset p=StudioDSP.command(selectedPreset,cmd);if(p==selectedPreset){status.setText("Comando não reconhecido pelas regras locais. Use a IA com modelo instalado ou edite o preset.");return;}applyPreset(p);}
     void aiReview(){
         if(selectedPreset==null||busy||recordingNow)return;final AudioEngine.Preset old=selectedPreset;final String cmd=instruction.getText().toString();

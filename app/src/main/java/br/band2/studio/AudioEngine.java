@@ -137,13 +137,13 @@ public final class AudioEngine {
     public static float[] beat(float[] voice,Analysis a,String style,int variant,double bpm){
         bpm=clip(bpm,60,200);float[] y=new float[voice.length]; Random rand=new Random(73L+variant*101L+style.hashCode());
         double q=60/bpm; boolean funk=style.contains("Funk"),trap=style.contains("Trap"),drill=style.contains("Drill");
-        double anchor=StudioDSP.anchor(a,q);
+        double anchor=StudioDSP.anchor(a,q);StudioDSP.Grid grid=new StudioDSP.Grid(a,anchor,q);
         int[] scale=a.minor?MIN:MAJ;
         // Harmony follows detected notes in local time windows; pulse stays anchored to first note.
         int cachedBar=-999,root=a.root,third=(root+3)%12,fifth=(root+7)%12;
         double kickPhase=0,bassPhase=0, noisePrev=0;
         for(int i=0;i<y.length;i++){
-            double t=i/(double)SR, pos=StudioDSP.grid(a,t,anchor,q);
+            double t=i/(double)SR, pos=grid.at(t,q);
             if(pos<0){continue;}
             int bar=(int)Math.floor(pos/4),beat=(int)Math.floor(pos), sub=(int)Math.floor(pos*4);
             double phase=(pos-Math.floor(pos))*q, sphase=(pos*4-sub)*q/4;
