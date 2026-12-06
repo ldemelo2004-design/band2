@@ -21,7 +21,7 @@ public final class ZeroBleedActivity extends Activity {
  final ExecutorService worker=Executors.newSingleThreadExecutor();
  ZeroBleedCapture capture; ZeroBleedCapture.Take take;
  float[] beat; AudioEngine.Preset preset;int key;boolean minor;double bpm;
- boolean busy,recording,ready;volatile boolean closing;
+ boolean busy,recording,ready;volatile Thread recoveryThread;volatile boolean cancelRecovery;volatile boolean closing;
  TextView status,timer,level,quality;ProgressBar meter;Button start,stop,export,apply;
  SeekBar monitor,strength;LinearLayout result;WaveformView waveform;MediaPlayer player;File sessionDir;boolean reopening;
  int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -50,6 +50,7 @@ public final class ZeroBleedActivity extends Activity {
   add(result,text("Recuperação vocal",20,Color.WHITE,true),0);quality=text("Nenhuma tomada.",13,MUTED,false);add(result,quality,8);
   strength=slider(result,"Isolamento",85);
   add(result,button("Reprocessar isolamento",this::recover,false),8);
+  add(result,button("Cancelar recuperação",()->{if(recoveryThread!=null){cancelRecovery=true;recoveryThread.interrupt();status.setText("Cancelando recuperação…");}},false),6);
   add(result,button("Ouvir voz captada (sem isolamento)",()->play("vocal-capturado-alinhado.wav"),false),8);
   add(result,button("Ouvir microfone bruto (com calibração)",()->play("microfone-original.wav"),false),6);
   add(result,button("Ouvir vocal isolado",()->play("vocal-isolado.wav"),false),6);
@@ -81,21 +82,21 @@ public final class ZeroBleedActivity extends Activity {
  }
  void recover(){
   if(busy||recording||take==null||beat==null)return;stopPlayer();final ZeroBleedCapture.Take t=take;final double amount=strength.getProgress()/100.0;
-  state(true,false);status.setText("Recuperando vocal a partir da referência…");
-  worker.execute(()->{try{
+  state(true,false);status.setText("Recuperando vocal a partir da referência…");cancelRecovery=false;
+  worker.execute(()->{recoveryThread=Thread.currentThread();try{if(cancelRecovery)throw new java.util.concurrent.CancellationException("Recuperação cancelada");
    float[] ref=ZeroBleedCapture.readResampled(t.reference,t.rate),mic=ZeroBleedCapture.readResampled(t.raw,t.rate);
    ZeroBleedDSP.Result r=ZeroBleedDSP.recover(ref,mic,beat.length,amount);
    float[] captured=new float[beat.length];int offset=ZeroBleedDSP.START+r.delay;int available=Math.min(captured.length,Math.max(0,mic.length-offset));available=Math.min(available,Math.max(0,ref.length-ZeroBleedDSP.START));if(available>0)System.arraycopy(mic,offset,captured,0,available);write(new File(t.directory,"vocal-capturado-alinhado.wav"),captured);ref=null;mic=null;captured=null;
    runOnUiThread(()->{if(!closing)status.setText("Aplicando preset ao vocal…");});
-   float[] clean=r.vocal;AudioEngine.Analysis va=null;try{va=AudioEngine.analyze(clean);}catch(IllegalArgumentException ignored){}
+   int actual=Math.min(r.vocal.length,Math.max(0,available));float[] clean=actual==r.vocal.length?r.vocal:Arrays.copyOf(r.vocal,actual);AudioEngine.Analysis va=null;try{va=AudioEngine.analyze(clean);}catch(IllegalArgumentException ignored){}
    if(va!=null){va.root=key;va.minor=minor;}
-   float[] treated=AudioEngine.process(va==null?clean:StudioDSP.tune(clean,va,.45),preset),song=StudioDSP.mix(treated,beat,.85,.65);
+   float[] treated=AudioEngine.process(va==null?clean:StudioDSP.tune(clean,va,.45),preset);if(cancelRecovery||Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException("Recuperação cancelada");float[] song=StudioDSP.mix(treated,beat,.85,.65);
    runOnUiThread(()->{if(!closing)status.setText("Salvando faixas recuperadas…");});
    write(new File(t.directory,"vocal-isolado.wav"),clean);write(new File(t.directory,"vocal-preset.wav"),treated);write(new File(t.directory,"mix.wav"),song);
    String summary=String.format(Locale.US,"Calibração: %.1f dB de redução no trecho silencioso\nAtraso estimado: %.1f ms\nCorrelação da referência: %.2f\nAmostras saturadas: %.2f%%\n%s",r.erle,1000.0*r.delay/AudioEngine.SR,r.correlation,r.clipped*100,r.reliable?"Filtro validado na calibração. Confira o resultado vocal pela escuta.":"Calibração insuficiente: subtração desativada para proteger sua voz. Grave novamente com o celular estável.");
    try(Writer w=new FileWriter(new File(t.directory,"diagnostico.txt"))){w.write(summary+"\nProcessamento offline, PCM final mono 22050 Hz; captação e referência "+t.rate+" Hz.\n");}
    runOnUiThread(()->{if(closing)return;ready=true;quality.setText(summary);status.setText(r.reliable?"Tomada recuperada — confira a escuta":"Tomada preservada — isolamento não validado");state(false,false);});
-  }catch(Exception|OutOfMemoryError e){error(e);}});
+  }catch(Exception|OutOfMemoryError e){error(e);}finally{recoveryThread=null;Thread.interrupted();}});
  }
  void error(Throwable e){runOnUiThread(()->{if(closing)return;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);if(take==null&&sessionDir!=null){File raw=new File(sessionDir,"microfone-original.wav");if(raw.isFile())try{take=new ZeroBleedCapture.Take(sessionDir,ZeroBleedCapture.wavRate(raw));}catch(Exception ignored){}}state(false,false);status.setText("Erro: "+(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage())+(sessionDir==null?"":" • arquivos capturados preservados quando disponíveis"));});}
  void useTake(){if(!ready||take==null||busy)return;Intent i=new Intent();i.putExtra("isolatedPath",new File(take.directory,"vocal-isolado.wav").getAbsolutePath());i.putExtra("takeDir",take.directory.getAbsolutePath());setResult(RESULT_OK,i);finish();}
@@ -108,5 +109,5 @@ public final class ZeroBleedActivity extends Activity {
  void back(){if(recording||busy){status.setText("Encerre a operação antes de voltar.");return;}finish();}
  @Override public void onBackPressed(){back();}
  @Override protected void onStop(){super.onStop();if(recording&&capture!=null)capture.stop();stopPlayer();}
- @Override protected void onDestroy(){closing=true;if(capture!=null)capture.abort();stopPlayer();worker.shutdown();super.onDestroy();}
+ @Override protected void onDestroy(){closing=true;cancelRecovery=true;if(recoveryThread!=null)recoveryThread.interrupt();if(capture!=null)capture.abort();stopPlayer();worker.shutdown();super.onDestroy();}
 }

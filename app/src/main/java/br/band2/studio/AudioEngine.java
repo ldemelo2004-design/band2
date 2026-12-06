@@ -59,6 +59,7 @@ public final class AudioEngine {
         double[] onset=new double[frames]; double prev=0;
         int last=-1,count=0; double begin=0; double[] chroma=new double[12];
         for(int f=0;f<frames;f++){
+            if((f&63)==0&&Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException("Análise cancelada");
             int pos=f*hop; double e=0;
             for(int j=pos;j<Math.min(a.length,pos+hop);j++)e+=a[j]*a[j];
             e=Math.log1p(100*Math.sqrt(e/hop));onset[f]=Math.max(0,e-prev);prev=e;
@@ -183,6 +184,6 @@ public final class AudioEngine {
         o.write("RIFF".getBytes("US-ASCII"));le(o,36+a.length*2,4);o.write("WAVEfmt ".getBytes("US-ASCII"));
         le(o,16,4);le(o,1,2);le(o,1,2);le(o,SR,4);le(o,SR*2,4);le(o,2,2);le(o,16,2);
         o.write("data".getBytes("US-ASCII"));le(o,a.length*2,4);
-        for(float v:a)le(o,(int)Math.round(clip(v,-1,1)*32767),2);
+        byte[] block=new byte[32768];int used=0;for(float v:a){int s=(int)Math.round(clip(v,-1,1)*32767);block[used++]=(byte)s;block[used++]=(byte)(s>>8);if(used==block.length){o.write(block,0,used);used=0;}}if(used>0)o.write(block,0,used);
     }
 }

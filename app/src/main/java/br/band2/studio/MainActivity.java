@@ -18,7 +18,7 @@ import java.util.concurrent.*;
 import java.util.zip.*;
 
 public final class MainActivity extends Activity {
-    static final int IMPORT=10, EXPORT=11, MIC=12, BACKING=13, REFERENCE=14, MODEL=15, ZERO_BLEED=16;
+    static final int IMPORT=10, EXPORT=11, MIC=12, BACKING=13, REFERENCE=14, MODEL=15, ZERO_BLEED=16, DIAGNOSTIC=17;
     static final int BG=0xff121418, PANEL=0xff1b1e24, ACCENT=0xffd9e3ff, MUTED=0xffa3a9b5;
     final ExecutorService worker=Executors.newSingleThreadExecutor();
     LinearLayout body, options; TextView status, report, recordingLabel, presetReport;
@@ -137,7 +137,9 @@ public final class MainActivity extends Activity {
         record.setVisibility(wantBeat?View.GONE:View.VISIBLE);generate.setText(wantBeat?"Gerar presets para o beat":lab?"Reconstruir tratamento":"Criar instrumentais");
         studioExtras.setVisibility(lab?View.GONE:View.VISIBLE);updateButtons();
     }
-    void settings(){new android.app.AlertDialog.Builder(this).setTitle("Diagnóstico / IA").setMessage(LocalAI.diagnostics(this)+"\nÁudio: mono 22,05 kHz, até 300 segundos nesta edição.").setPositiveButton("Fechar",null).setNeutralButton("Testar IA",(d,w)->{if(busy||recordingNow)return;task("Executando autoteste real de IA…",()->{String result=LocalAI.inference(this,"Responda em português brasileiro.","Explique em uma frase o que faz um compressor de áudio.",80);runOnUiThread(()->{state(false,"Autoteste de IA concluído.");new android.app.AlertDialog.Builder(this).setTitle("Resposta real do modelo").setMessage(result).setPositiveButton("Fechar",null).show();});});}).show();}
+    void settings(){new android.app.AlertDialog.Builder(this).setTitle("Diagnóstico / IA").setMessage(LocalAI.diagnostics(this)+"\nÁudio: mono 22,05 kHz, até 300 segundos nesta edição.").setPositiveButton("Fechar",null).setNegativeButton("Exportar diagnóstico",(d,w)->exportDiagnostics()).setNeutralButton("Testar IA",(d,w)->{if(busy||recordingNow)return;task("Executando autoteste real de IA…",()->{String result=LocalAI.inference(this,"Responda em português brasileiro.","Explique em uma frase o que faz um compressor de áudio.",80);runOnUiThread(()->{state(false,"Autoteste de IA concluído.");new android.app.AlertDialog.Builder(this).setTitle("Resposta real do modelo").setMessage(result).setPositiveButton("Fechar",null).show();});});}).show();}
+    void exportDiagnostics(){if(busy||recordingNow)return;startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"BAND2-diagnostico.txt"),DIAGNOSTIC);}
+    void writeDiagnostics(Uri uri){String details="BAND2 0.5.0\nAndroid: "+android.os.Build.VERSION.RELEASE+"\nDispositivo: "+android.os.Build.MANUFACTURER+" "+android.os.Build.MODEL+"\n"+LocalAI.diagnostics(this)+"\nEstado: "+status.getText()+"\nÚltima medição: "+LocalAI.lastTiming;task("Exportando diagnóstico…",()->{OutputStream out=getContentResolver().openOutputStream(uri,"w");if(out==null)throw new IOException("Destino indisponível");try(OutputStream o=out){o.write(details.getBytes(java.nio.charset.StandardCharsets.UTF_8));}runOnUiThread(()->state(false,"Diagnóstico exportado."));});}
     void stemDialog(){if(stems==null){status.setText("Gere um instrumental primeiro.");return;}String[] names={"Bateria","Baixo","Harmonia","Melodia"};new android.app.AlertDialog.Builder(this).setTitle("Faixas geradas").setItems(names,(d,i)->play(new float[][]{stems.drums,stems.bass,stems.harmony,stems.melody}[i],names[i])).show();}
     void saveAsset(){
         if(selectedPreset==null||busy)return;
@@ -146,6 +148,7 @@ public final class MainActivity extends Activity {
     }
     void refreshLibrary(){
         LinearLayout p=pages[4];while(p.getChildCount()>4)p.removeViewAt(p.getChildCount()-1);
+        File projects=new File(getFilesDir(),"projects");File[] projectFiles=projects.listFiles(d->d.isDirectory()&&new File(d,"project.bin").isFile());if(projectFiles!=null){Arrays.sort(projectFiles,Comparator.comparingLong(File::lastModified).reversed());for(File dir:projectFiles){String when=new java.text.SimpleDateFormat("dd/MM HH:mm:ss",Locale.getDefault()).format(new Date(dir.lastModified()));add(p,btn("Projeto · "+when,()->{if(!busy&&!recordingNow){showPage(2);openProject(dir);}}),7);}}
         File takes=new File(getFilesDir(),"zero-bleed");File[] folders=takes.listFiles(File::isDirectory);if(folders!=null){Arrays.sort(folders,Comparator.comparingLong(File::lastModified).reversed());for(File d:folders){if(!new File(d,"instrumental.wav").isFile()||!new File(d,"preset.json").isFile()||!new File(d,"microfone-original.wav").isFile())continue;String when=new java.text.SimpleDateFormat("dd/MM HH:mm",Locale.getDefault()).format(new Date(d.lastModified()));add(p,btn("ZERO BLEED · "+when,()->{if(!busy){Intent i=new Intent(this,ZeroBleedActivity.class);i.putExtra("takeDir",d.getAbsolutePath());startActivity(i);}}),7);}}
         File dir=new File(getFilesDir(),"presets");File[] files=dir.listFiles((f,n)->n.endsWith(".json"));
         if(files==null||files.length==0){note(p,"Nenhum preset salvo.");return;}Arrays.sort(files,Comparator.comparing(File::getName).reversed());
@@ -188,6 +191,7 @@ public final class MainActivity extends Activity {
         worker.execute(()->{try{j.run();}catch(OutOfMemoryError e){runOnUiThread(()->{if(!destroyed)state(false,"Memória insuficiente. Feche outros aplicativos ou use Performance/um áudio menor.");});}catch(Exception e){runOnUiThread(()->{if(!destroyed)state(false,"Erro: "+(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage()));});}});
     }
     void toggleRecord(){
+        if(busy&&!recordingNow)return;
         if(recordingNow){
             try{recorder.stop();}catch(RuntimeException e){releaseRecorder();recordingNow=false;record.setText("Gravar minha ideia");state(false,"Gravação curta ou interrompida. Tente novamente.");return;}
             releaseRecorder();recordingNow=false;record.setText("Gravar minha ideia");updateButtons();loadRole(Uri.fromFile(recording),true,false);return;
@@ -203,7 +207,7 @@ public final class MainActivity extends Activity {
         }catch(Exception e){releaseRecorder();state(false,"Não foi possível gravar: "+e.getMessage());}
     }
     void releaseRecorder(){if(recorder!=null){try{recorder.release();}catch(Exception ignored){}recorder=null;}}
-    @Override public void onRequestPermissionsResult(int req,String[] p,int[] g){super.onRequestPermissionsResult(req,p,g);if(req==MIC&&g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)toggleRecord();}
+    @Override public void onRequestPermissionsResult(int req,String[] p,int[] g){super.onRequestPermissionsResult(req,p,g);if(req==MIC&&g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)toggleRecord();else if(req==MIC)status.setText("Permita o microfone nos ajustes do Android.");}
     void load(Uri uri,boolean persist){loadRole(uri,persist,beatOnly.isChecked());}
     void loadRole(Uri uri,boolean persist,boolean role){
         task("Decodificando e analisando áudio…",()->{
@@ -266,7 +270,7 @@ public final class MainActivity extends Activity {
         if(data==null||busy||recordingNow)return;
         task("Preparando reprodução…",()->{
             File f=AudioIO.write(this,"preview",data);
-            runOnUiThread(()->{try{player=new MediaPlayer();player.setDataSource(f.getAbsolutePath());player.prepare();player.setOnCompletionListener(p->{stopPlayer();status.setText("Reprodução concluída.");});player.start();state(false,"Reproduzindo "+label);}catch(Exception e){stopPlayer();state(false,"Erro de reprodução: "+e.getMessage());}});
+            runOnUiThread(()->{try{player=new MediaPlayer();player.setDataSource(f.getAbsolutePath());player.setOnPreparedListener(p->{if(destroyed||p!=player)return;p.start();state(false,"Reproduzindo "+label);});player.setOnCompletionListener(p->{if(p==player){stopPlayer();status.setText("Reprodução concluída.");}});player.setOnErrorListener((p,a,b)->{if(p==player){stopPlayer();state(false,"Falha na reprodução: "+a+"/"+b);}return true;});player.prepareAsync();}catch(Exception e){stopPlayer();state(false,"Erro de reprodução: "+e.getMessage());}});
         });
     }
     void export(){if(selectedPreset==null||busy)return;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip").putExtra(Intent.EXTRA_TITLE,"BAND2-producao.zip");startActivityForResult(i,EXPORT);}
@@ -284,7 +288,7 @@ public final class MainActivity extends Activity {
         });
     }
     static void putWav(ZipOutputStream z,String name,float[] data)throws IOException{z.putNextEntry(new ZipEntry(name));AudioEngine.wav(z,data);z.closeEntry();}
-    @Override protected void onActivityResult(int req,int res,Intent d){super.onActivityResult(req,res,d);if(res!=RESULT_OK||d==null)return;if(req==ZERO_BLEED){acceptZeroBleed(d);return;}if(d.getData()==null)return;if(req==IMPORT){if(!busy)loadRole(d.getData(),true,pendingBeat);}if(req==EXPORT)writeExport(d.getData());if(req==BACKING||req==REFERENCE){final Uri u=d.getData();task("Analisando faixa adicional…",()->{float[] x=AudioIO.decode(this,u);runOnUiThread(()->{if(req==BACKING){if(beatOnly.isChecked())previewVoice=x;else backing=x;}else reference=x;state(false,req==BACKING?(beatOnly.isChecked()?"Vocal de teste importado.":"Instrumental importado."):"Referência importada.");if(req==BACKING&&beatOnly.isChecked()&&selectedPreset!=null)renderPresetVoice(selectedPreset);});});}if(req==MODEL){final Uri u=d.getData();task("Importando modelo local…",()->{LocalAI.install(this,u);runOnUiThread(()->state(false,"Modelo importado. Use Revisar com IA local."));});}}
+    @Override protected void onActivityResult(int req,int res,Intent d){super.onActivityResult(req,res,d);if(res!=RESULT_OK||d==null)return;if(req==ZERO_BLEED){acceptZeroBleed(d);return;}if(d.getData()==null)return;if(req==IMPORT){if(!busy)loadRole(d.getData(),true,pendingBeat);}if(req==DIAGNOSTIC){writeDiagnostics(d.getData());return;}if(req==EXPORT)writeExport(d.getData());if(req==BACKING||req==REFERENCE){final Uri u=d.getData();task("Analisando faixa adicional…",()->{float[] x=AudioIO.decode(this,u);runOnUiThread(()->{if(req==BACKING){if(beatOnly.isChecked())previewVoice=x;else backing=x;}else reference=x;state(false,req==BACKING?(beatOnly.isChecked()?"Vocal de teste importado.":"Instrumental importado."):"Referência importada.");if(req==BACKING&&beatOnly.isChecked()&&selectedPreset!=null)renderPresetVoice(selectedPreset);});});}if(req==MODEL){final Uri u=d.getData();task("Importando modelo local…",()->{LocalAI.install(this,u);runOnUiThread(()->state(false,"Modelo importado. Use Revisar com IA local."));});}}
     SeekBar slider(LinearLayout p,String title,int value){TextView l=txt(title+": "+value+"%",13,MUTED,false);add(p,l,8);SeekBar s=new SeekBar(this);s.setMax(100);s.setProgress(value);s.setOnSeekBarChangeListener(listener(()->l.setText(title+": "+s.getProgress()+"%")));add(p,s,0);return s;}
     void pick(int code){if(busy||recordingNow)return;Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType(code==MODEL?"*/*":"audio/*").addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,code);}
     void applyPreset(AudioEngine.Preset p){
@@ -313,11 +317,12 @@ public final class MainActivity extends Activity {
         if(selectedPreset==null||busy||recordingNow)return;
         if(beatOnly.isChecked()){status.setText("Exporte o preset pelo botão ZIP.");return;}
         final float[] s=source,b=beat;final AudioEngine.Preset p=selectedPreset;final double t=bpm;final String genre=style;
-        task("Salvando projeto…",()->{File f=new File(getFilesDir(),"project");if(!f.isDirectory()&&!f.mkdirs())throw new IOException("Diretório indisponível.");
+        task("Salvando projeto…",()->{File f=new File(new File(getFilesDir(),"projects"),UUID.randomUUID().toString());if(!f.isDirectory()&&!f.mkdirs())throw new IOException("Diretório indisponível.");
             StudioDSP.save(f,s,b,p,t,genre);runOnUiThread(()->state(false,"Projeto salvo localmente."));});
     }
-    void openProject(){
-        if(busy||recordingNow)return;task("Abrindo projeto…",()->{File f=new File(getFilesDir(),"project");StudioDSP.Project p=StudioDSP.open(f);AudioEngine.Analysis a=AudioEngine.analyze(p.source);
+    void openProject(){File root=new File(getFilesDir(),"projects");File[] dirs=root.listFiles(d->d.isDirectory()&&new File(d,"project.bin").isFile());if(dirs!=null&&dirs.length>0){Arrays.sort(dirs,Comparator.comparingLong(File::lastModified).reversed());openProject(dirs[0]);}else openProject(new File(getFilesDir(),"project"));}
+    void openProject(File f){
+        if(busy||recordingNow)return;task("Abrindo projeto…",()->{StudioDSP.Project p=StudioDSP.open(f);AudioEngine.Analysis a=AudioEngine.analyze(p.source);
             runOnUiThread(()->{beatOnly.setChecked(false);features=null;setSource(p.source,a);beat=p.beat;backing=null;reference=null;bpm=p.bpm;style=p.genre;tempo.setProgress((int)bpm-60);applyPreset(p.preset);});});
     }
     @Override protected void onDestroy(){destroyed=true;LocalAI.cancel();stopPlayer();releaseRecorder();worker.shutdownNow();super.onDestroy();}
