@@ -1,0 +1,1 @@
+import {analyze} from './audio.js';self.onmessage=e=>{try{self.postMessage({result:analyze(e.data.samples,e.data.rate)})}catch(err){self.postMessage({error:err.message})}};

@@ -107,7 +107,7 @@ final class StudioDSP {
     }
     static String json(AudioEngine.Preset p){return String.format(Locale.US,"{\"schema\":1,\"highPass\":%.4f,\"threshold\":%.4f,\"ratio\":%.4f,\"drive\":%.4f,\"delayMix\":%.4f,\"reverbMix\":%.4f,\"delayMs\":%.4f}",p.highPass,p.threshold,p.ratio,p.drive,p.delayMix,p.reverbMix,p.delayMs);}
     static AudioEngine.Preset parse(String s)throws Exception{
-        JSONObject o=new JSONObject(s);return valid("Preset revisado",new double[]{o.getDouble("highPass"),o.getDouble("threshold"),o.getDouble("ratio"),o.getDouble("drive"),o.getDouble("delayMix"),o.getDouble("reverbMix"),o.getDouble("delayMs")});
+        JSONObject o=new JSONObject(s);return valid(o.optString("name","Preset revisado"),new double[]{o.getDouble("highPass"),o.getDouble("threshold"),o.getDouble("ratio"),o.getDouble("drive"),o.getDouble("delayMix"),o.getDouble("reverbMix"),o.getDouble("delayMs")});
     }
     static void var(DataOutputStream o,int value)throws IOException{
         int buffer=value&127;while((value>>=7)>0){buffer<<=8;buffer|=(value&127)|128;}while(true){o.writeByte(buffer&255);if((buffer&128)!=0)buffer>>=8;else break;}
