@@ -18,7 +18,7 @@ import java.util.concurrent.*;
 import java.util.zip.*;
 
 public final class MainActivity extends Activity {
-    static final int IMPORT=10, EXPORT=11, MIC=12, BACKING=13, REFERENCE=14, MODEL=15;
+    static final int IMPORT=10, EXPORT=11, MIC=12, BACKING=13, REFERENCE=14, MODEL=15, ZERO_BLEED=16;
     static final int BG=0xff121418, PANEL=0xff1b1e24, ACCENT=0xffd9e3ff, MUTED=0xffa3a9b5;
     final ExecutorService worker=Executors.newSingleThreadExecutor();
     LinearLayout body, options; TextView status, report, recordingLabel, presetReport;
@@ -29,7 +29,7 @@ public final class MainActivity extends Activity {
     volatile boolean busy=false; boolean recordingNow=false;
     float[] source,beat,wet,mix,backing,reference,mastered; AudioEngine.Analysis analysis;
     AudioEngine.Preset selectedPreset,previousPreset; int variants=1,selected=0; double bpm=120; String style="Emo Trap";
-    File lastSource; int beatId=-1; SeekBar tuning,voiceGain,beatGain; CheckBox useMaster,beatOnly; WaveformView waveform; MusicFeatures.Result features; AudioEngine.Instrumental stems; EditText instruction; Button editPreset,saveProject,loadProject,aiImprove; double tuneStrength=.45; LinearLayout[] pages=new LinearLayout[5]; Button[] nav=new Button[5]; LinearLayout workspace,assetPanel,analysisPanel,createPanel,resultPanel,productionPanel,studioExtras; TextView pageTitle,chatLog,modelStatus; Button sendChat; int currentPage=0; boolean referenceMode=false, pendingBeat=false; ArrayList<String> history=new ArrayList<>(); ArrayList<AudioEngine.Preset> candidates=new ArrayList<>(); float[] previewVoice;
+    File lastSource; int beatId=-1; SeekBar tuning,voiceGain,beatGain; CheckBox useMaster,beatOnly; WaveformView waveform; MusicFeatures.Result features; AudioEngine.Instrumental stems; EditText instruction; Button editPreset,saveProject,loadProject,aiImprove; double tuneStrength=.45; LinearLayout[] pages=new LinearLayout[5]; Button[] nav=new Button[5]; LinearLayout workspace,assetPanel,analysisPanel,createPanel,resultPanel,productionPanel,studioExtras; TextView pageTitle,chatLog,modelStatus; Button sendChat,zeroBleed; int currentPage=0; boolean referenceMode=false, pendingBeat=false; ArrayList<String> history=new ArrayList<>(); ArrayList<AudioEngine.Preset> candidates=new ArrayList<>(); float[] previewVoice;
     @Override public void onCreate(Bundle b){
         super.onCreate(b);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);build();
         File f=new File(getFilesDir(),"latest.wav");if(f.isFile()) load(Uri.fromFile(f),false);
@@ -92,6 +92,7 @@ public final class MainActivity extends Activity {
         add(resultPanel,btn("Otimizar com medidas de áudio",this::optimize),4);
         add(resultPanel,btn("Restaurar revisão anterior",()->{if(previousPreset!=null&&!busy)applyPreset(previousPreset);}),4);
         aiImprove=btn("Pedir melhoria à Intelligence",()->{showPage(3);instruction.requestFocus();});add(resultPanel,aiImprove,4);
+        zeroBleed=primary("Gravar sem fone • ZERO BLEED",this::openZeroBleed);add(resultPanel,zeroBleed,10);
         export=primary("Exportar resultado",this::export);add(resultPanel,export,8);
         add(resultPanel,btn("Salvar na biblioteca",this::saveAsset),4);add(workspace,resultPanel,12);
         productionPanel=panel();heading(productionPanel,"Escuta / A-B");
@@ -171,7 +172,7 @@ public final class MainActivity extends Activity {
     void updateButtons(){
         boolean ok=!busy&&!recordingNow;importButton.setEnabled(ok);record.setEnabled(!busy);if(sendChat!=null)sendChat.setEnabled(ok);
         analyze.setEnabled(ok&&source!=null);generate.setEnabled(ok&&analysis!=null);
-        playDry.setEnabled(ok&&source!=null);playBeat.setEnabled(ok&&beat!=null);playWet.setEnabled(ok&&wet!=null);playMix.setEnabled(ok&&mix!=null);export.setEnabled(ok&&selectedPreset!=null);beatOnly.setEnabled(ok);editPreset.setEnabled(ok&&selectedPreset!=null);aiImprove.setEnabled(ok&&selectedPreset!=null);
+        playDry.setEnabled(ok&&source!=null);playBeat.setEnabled(ok&&beat!=null);playWet.setEnabled(ok&&wet!=null);playMix.setEnabled(ok&&mix!=null);export.setEnabled(ok&&selectedPreset!=null);beatOnly.setEnabled(ok);editPreset.setEnabled(ok&&selectedPreset!=null);aiImprove.setEnabled(ok&&selectedPreset!=null);zeroBleed.setVisibility(beatOnly.isChecked()?View.VISIBLE:View.GONE);zeroBleed.setEnabled(ok&&beatOnly.isChecked()&&selectedPreset!=null&&source!=null);
         for(int i=0;i<options.getChildCount();i++)options.getChildAt(i).setEnabled(ok);
     }
     void state(boolean b,String s){busy=b;progress.setVisibility(b?View.VISIBLE:View.GONE);status.setText(s);updateButtons();}
@@ -243,6 +244,15 @@ public final class MainActivity extends Activity {
             runOnUiThread(()->{stems=parts;beat=b;wet=w;mix=m;mastered=finalMaster;selectedPreset=chosen;selected=index;presetReport.setText("Versão "+(index+1)+"\n"+chosen.guide()+"\n"+StudioDSP.bandlab(chosen,a));state(false,"Versão "+(index+1)+" pronta. Compare as faixas.");});
         });
     }
+    void openZeroBleed(){
+        if(busy||recordingNow||!beatOnly.isChecked()||source==null||selectedPreset==null)return;
+        final float[] b=source;final AudioEngine.Preset p=selectedPreset;final int key=analysis.root;final boolean minor=analysis.minor;final double tempo=bpm;
+        task("Preparando ZERO BLEED…",()->{File f=AudioIO.write(this,"zero-bleed-input",b);runOnUiThread(()->{state(false,"ZERO BLEED");Intent i=new Intent(this,ZeroBleedActivity.class);i.putExtra("beatPath",f.getAbsolutePath());i.putExtra("preset",StudioDSP.json(p));i.putExtra("presetName",p.name);i.putExtra("key",key);i.putExtra("minor",minor);i.putExtra("bpm",tempo);startActivityForResult(i,ZERO_BLEED);});});
+    }
+    void acceptZeroBleed(Intent data){
+        String path=data.getStringExtra("isolatedPath");if(path==null||!beatOnly.isChecked()||selectedPreset==null)return;
+        task("Carregando vocal isolado…",()->{float[] v=ZeroBleedCapture.read(new File(path),AudioEngine.SR);runOnUiThread(()->{previewVoice=v;state(false,"Vocal ZERO BLEED importado.");renderPresetVoice(selectedPreset);});});
+    }
     void renderPresetVoice(AudioEngine.Preset p){final float[] v=previewVoice,b=source;task("Renderizando vocal de teste…",()->{AudioEngine.Analysis va=AudioEngine.analyze(v);if(features!=null){va.root=features.root;va.minor=features.minor;}float[] w=AudioEngine.process(StudioDSP.tune(v,va,.45),p),m=StudioDSP.mix(w,b,.85,.65);runOnUiThread(()->{wet=w;mix=m;mastered=StudioDSP.master(m);state(false,"Prévia vocal disponível.");});});}
     void stopPlayer(){if(player!=null){try{player.release();}catch(Exception ignored){}player=null;}}
     void play(float[] data,String label){
@@ -267,7 +277,7 @@ public final class MainActivity extends Activity {
         });
     }
     static void putWav(ZipOutputStream z,String name,float[] data)throws IOException{z.putNextEntry(new ZipEntry(name));AudioEngine.wav(z,data);z.closeEntry();}
-    @Override protected void onActivityResult(int req,int res,Intent d){super.onActivityResult(req,res,d);if(res!=RESULT_OK||d==null||d.getData()==null)return;if(req==IMPORT){if(!busy)loadRole(d.getData(),true,pendingBeat);}if(req==EXPORT)writeExport(d.getData());if(req==BACKING||req==REFERENCE){final Uri u=d.getData();task("Analisando faixa adicional…",()->{float[] x=AudioIO.decode(this,u);runOnUiThread(()->{if(req==BACKING){if(beatOnly.isChecked())previewVoice=x;else backing=x;}else reference=x;state(false,req==BACKING?(beatOnly.isChecked()?"Vocal de teste importado.":"Instrumental importado."):"Referência importada.");if(req==BACKING&&beatOnly.isChecked()&&selectedPreset!=null)renderPresetVoice(selectedPreset);});});}if(req==MODEL){final Uri u=d.getData();task("Importando modelo local…",()->{LocalAI.install(this,u);runOnUiThread(()->state(false,"Modelo importado. Use Revisar com IA local."));});}}
+    @Override protected void onActivityResult(int req,int res,Intent d){super.onActivityResult(req,res,d);if(res!=RESULT_OK||d==null)return;if(req==ZERO_BLEED){acceptZeroBleed(d);return;}if(d.getData()==null)return;if(req==IMPORT){if(!busy)loadRole(d.getData(),true,pendingBeat);}if(req==EXPORT)writeExport(d.getData());if(req==BACKING||req==REFERENCE){final Uri u=d.getData();task("Analisando faixa adicional…",()->{float[] x=AudioIO.decode(this,u);runOnUiThread(()->{if(req==BACKING){if(beatOnly.isChecked())previewVoice=x;else backing=x;}else reference=x;state(false,req==BACKING?(beatOnly.isChecked()?"Vocal de teste importado.":"Instrumental importado."):"Referência importada.");if(req==BACKING&&beatOnly.isChecked()&&selectedPreset!=null)renderPresetVoice(selectedPreset);});});}if(req==MODEL){final Uri u=d.getData();task("Importando modelo local…",()->{LocalAI.install(this,u);runOnUiThread(()->state(false,"Modelo importado. Use Revisar com IA local."));});}}
     SeekBar slider(LinearLayout p,String title,int value){TextView l=txt(title+": "+value+"%",13,MUTED,false);add(p,l,8);SeekBar s=new SeekBar(this);s.setMax(100);s.setProgress(value);s.setOnSeekBarChangeListener(listener(()->l.setText(title+": "+s.getProgress()+"%")));add(p,s,0);return s;}
     void pick(int code){if(busy||recordingNow)return;Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType(code==MODEL?"*/*":"audio/*").addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,code);}
     void applyPreset(AudioEngine.Preset p){
