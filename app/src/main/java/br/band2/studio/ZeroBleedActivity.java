@@ -86,9 +86,11 @@ public final class ZeroBleedActivity extends Activity {
    float[] ref=ZeroBleedCapture.readResampled(t.reference,t.rate),mic=ZeroBleedCapture.readResampled(t.raw,t.rate);
    ZeroBleedDSP.Result r=ZeroBleedDSP.recover(ref,mic,beat.length,amount);
    float[] captured=new float[beat.length];int offset=ZeroBleedDSP.START+r.delay;int available=Math.min(captured.length,Math.max(0,mic.length-offset));available=Math.min(available,Math.max(0,ref.length-ZeroBleedDSP.START));if(available>0)System.arraycopy(mic,offset,captured,0,available);write(new File(t.directory,"vocal-capturado-alinhado.wav"),captured);ref=null;mic=null;captured=null;
+   runOnUiThread(()->{if(!closing)status.setText("Aplicando preset ao vocal…");});
    float[] clean=r.vocal;AudioEngine.Analysis va=null;try{va=AudioEngine.analyze(clean);}catch(IllegalArgumentException ignored){}
    if(va!=null){va.root=key;va.minor=minor;}
    float[] treated=AudioEngine.process(va==null?clean:StudioDSP.tune(clean,va,.45),preset),song=StudioDSP.mix(treated,beat,.85,.65);
+   runOnUiThread(()->{if(!closing)status.setText("Salvando faixas recuperadas…");});
    write(new File(t.directory,"vocal-isolado.wav"),clean);write(new File(t.directory,"vocal-preset.wav"),treated);write(new File(t.directory,"mix.wav"),song);
    String summary=String.format(Locale.US,"Calibração: %.1f dB de redução no trecho silencioso\nAtraso estimado: %.1f ms\nCorrelação da referência: %.2f\nAmostras saturadas: %.2f%%\n%s",r.erle,1000.0*r.delay/AudioEngine.SR,r.correlation,r.clipped*100,r.reliable?"Filtro validado na calibração. Confira o resultado vocal pela escuta.":"Calibração insuficiente: subtração desativada para proteger sua voz. Grave novamente com o celular estável.");
    try(Writer w=new FileWriter(new File(t.directory,"diagnostico.txt"))){w.write(summary+"\nProcessamento offline, PCM final mono 22050 Hz; captação e referência "+t.rate+" Hz.\n");}

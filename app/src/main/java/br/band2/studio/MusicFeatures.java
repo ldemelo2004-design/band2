@@ -12,9 +12,9 @@ final class MusicFeatures {
         for(int len=2;len<=n;len<<=1){double ang=-2*Math.PI/len,wr0=Math.cos(ang),wi0=Math.sin(ang);for(int i=0;i<n;i+=len){double wr=1,wi=0;for(int j=0;j<len/2;j++){int u=i+j,v=u+len/2;double ar=re[v]*wr-im[v]*wi,ai=re[v]*wi+im[v]*wr;re[v]=re[u]-ar;im[v]=im[u]-ai;re[u]+=ar;im[u]+=ai;double t=wr*wr0-wi*wi0;wi=wr*wi0+wi*wr0;wr=t;}}}
     }
     static Result analyze(float[] a){
-        int n=4096,hop=Math.max(2048,a.length/220);double[] re=new double[n],im=new double[n],chroma=new double[12];
+        int n=4096,hop=Math.max(2048,a.length/220);double[] re=new double[n],im=new double[n],chroma=new double[12],window=new double[n];for(int i=0;i<n;i++)window[i]=.5-.5*Math.cos(2*Math.PI*i/(n-1));
         double lo=0,mi=0,hi=0,cent=0,total=0,flat=0;int frames=0;Result r=new Result();
-        for(int off=0;off<a.length;off+=hop){Arrays.fill(im,0);for(int i=0;i<n;i++)re[i]=(off+i<a.length?a[off+i]:0)*(.5-.5*Math.cos(2*Math.PI*i/(n-1)));fft(re,im);double log=0,mean=0;
+        for(int off=0;off<a.length;off+=hop){Arrays.fill(im,0);for(int i=0;i<n;i++)re[i]=(off+i<a.length?a[off+i]:0)*window[i];fft(re,im);double log=0,mean=0;
             for(int k=1;k<n/2;k++){double f=k*AudioEngine.SR/(double)n,p=re[k]*re[k]+im[k]*im[k];total+=p;cent+=p*f;log+=Math.log(p+1e-12);mean+=p;
                 if(f<250)lo+=p;else if(f<4000)mi+=p;else hi+=p;
                 if(f>=65&&f<2300&&k>1&&k<n/2-1&&p>re[k-1]*re[k-1]+im[k-1]*im[k-1]&&p>re[k+1]*re[k+1]+im[k+1]*im[k+1]){int note=AudioEngine.midi(f);chroma[Math.floorMod(note,12)]+=Math.sqrt(p);}

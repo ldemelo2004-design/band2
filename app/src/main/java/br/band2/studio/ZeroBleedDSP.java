@@ -25,7 +25,7 @@ final class ZeroBleedDSP {
         float[] r=new float[n],m=new float[n];
         for(int i=0;i<n;i++){float a=0,b=0;for(int j=0;j<step;j++){a+=sample(ref,i*step+j);b+=sample(mic,i*step+j);}r[i]=a/step;m[i]=b/step;}
         int coarseEnd=end/step,lag=0;double best=-1;
-        for(int k=0;k<=max/step;k++){double c=Math.abs(correlation(r,m,k,0,coarseEnd,3));if(c>best){best=c;lag=k*step;}}
+        for(int k=0;k<=max/step;k++){if((k&127)==0&&Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException("Recuperação cancelada");double c=Math.abs(correlation(r,m,k,0,coarseEnd,3));if(c>best){best=c;lag=k*step;}}
         best=-1;int fine=lag;
         for(int d=Math.max(0,lag-24);d<=Math.min(max,lag+24);d++){double c=Math.abs(correlation(ref,mic,d,0,end,4));if(c>best){best=c;fine=d;}}
         return fine;
@@ -41,7 +41,7 @@ final class ZeroBleedDSP {
         // Train NLMS twice on calibration, never on the actual vocal performance.
         for(int pass=0;pass<2;pass++){
             double energy=0;
-            for(int i=0;i<trainEnd;i++){
+            for(int i=0;i<trainEnd;i++){if((i&1023)==0&&Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException("Recuperação cancelada");
                 double now=sample(ref,i),old=sample(ref,i-TAPS);
                 energy=Math.max(0,energy+now*now-old*old);
                 if(i<TAPS||energy<.0005)continue;
@@ -70,10 +70,10 @@ final class ZeroBleedDSP {
         int clipped=0;
         // A blockwise reference-coherence safety gate prevents subtraction when
         // the measured local echo estimate is inconsistent with the current mic.
-        int block=SR/20;double previous=0;
+        int block=SR/20;double previous=0;float[] estimates=new float[block];
         for(int from=0;from<available;from+=block){
             int end=Math.min(available,from+block);double xy=0,xx=0,yy=0;
-            float[] estimates=new float[end-from];
+            if(Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException("Recuperação cancelada");
             for(int j=from;j<end;j++){int i=START+j+align;double p=predict(ref,i,taps,coeff),y=mic[i+delay];estimates[j-from]=(float)p;xy+=p*y;xx+=p*p;yy+=y*y;}
             double g=0;
             if(reliable&&xx>1e-8&&yy>1e-8){

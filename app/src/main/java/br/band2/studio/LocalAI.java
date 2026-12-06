@@ -8,10 +8,17 @@ final class LocalAI {
     private static final boolean NATIVE_LOADED;
     private static final String LOAD_ERROR;
     static { boolean ok=false;String err="";try{System.loadLibrary("band2_llama");ok=true;}catch(Throwable e){err=e.getClass().getSimpleName()+": "+e.getMessage();}NATIVE_LOADED=ok;LOAD_ERROR=err; }
-    private static native byte[] generateNative(String path,String prompt,int tokens)throws IOException;
+    interface Stream {void update(String text); default void stage(String name){} }
+    interface Bytes {void onBytes(byte[] bytes);}
+    private static native byte[] generateNative(String path,String prompt,int tokens,int threads,Bytes callback)throws IOException;
+    private static native void resetNative();
+    private static native void unloadNative();
+    private static volatile boolean cancelRequested=false;
+    static volatile String lastTiming="Sem medição de inferência";
+    static void unload(){if(NATIVE_LOADED)unloadNative();}
     private static native void cancelNative();
     static boolean available(Context c){return NATIVE_LOADED;}
-    static void cancel(){if(NATIVE_LOADED)cancelNative();}
+    static void cancel(){cancelRequested=true;if(NATIVE_LOADED)cancelNative();}
     static String diagnostics(Context c){
         android.app.ActivityManager am=(android.app.ActivityManager)c.getSystemService(Context.ACTIVITY_SERVICE);
         android.app.ActivityManager.MemoryInfo mi=new android.app.ActivityManager.MemoryInfo();am.getMemoryInfo(mi);
@@ -31,7 +38,7 @@ final class LocalAI {
         File tmp=new File(c.getFilesDir(),"bundled.tmp");
         try{
             java.security.MessageDigest digest=java.security.MessageDigest.getInstance("SHA-256");
-            try(InputStream in=c.getAssets().open("producer.gguf");OutputStream out=new BufferedOutputStream(new FileOutputStream(tmp))){byte[] b=new byte[262144];int n;while((n=in.read(b))!=-1){out.write(b,0,n);digest.update(b,0,n);}}
+            try(InputStream in=c.getAssets().open("producer.gguf");OutputStream out=new BufferedOutputStream(new FileOutputStream(tmp))){byte[] b=new byte[262144];int n;while((n=in.read(b))!=-1){if(cancelRequested)throw new IOException("CANCELLED");out.write(b,0,n);digest.update(b,0,n);}}
             StringBuilder hex=new StringBuilder();for(byte b:digest.digest())hex.append(String.format(Locale.US,"%02x",b&255));
             if(!expected.equalsIgnoreCase(hex.toString()))throw new IOException("MODEL_HASH_MISMATCH");
             if(!tmp.renameTo(m))throw new IOException("MODEL_WRITE_FAILED");
@@ -40,19 +47,38 @@ final class LocalAI {
     }
     static byte[] readBytes(InputStream in)throws IOException{ByteArrayOutputStream b=new ByteArrayOutputStream();byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1)b.write(buf,0,n);return b.toByteArray();}
     static String safe(String s,int max){if(s==null)return "";s=s.replace("<|","< |").replace("|>","| >");return s.length()>max?s.substring(s.length()-max):s;}
-    static String inference(Context c,String system,String user,int tokens)throws Exception{
-        File m=bundled(c);
-        String prompt="<|im_start|>system\n"+system+"<|im_end|>\n<|im_start|>user\n"+safe(user,5000)+"<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
-        byte[] bytes=generateNative(m.getAbsolutePath(),prompt,tokens);
+    static String visible(byte[] bytes,boolean complete){
+        String s=new String(bytes,java.nio.charset.StandardCharsets.UTF_8);
+        if(!complete&&s.endsWith("\uFFFD"))s=s.substring(0,s.length()-1);
+        s=s.replaceAll("(?s)<think>.*?</think>","");
+        int thinking=s.indexOf("<think>");if(thinking>=0)s=s.substring(0,thinking);
+        s=s.replace("<|im_end|>","");
+        int action=s.indexOf("ACTION:");if(action>=0)s=s.substring(0,action);
+        if(!complete){String marker="ACTION:";for(int i=marker.length()-1;i>0;i--)if(s.endsWith(marker.substring(0,i))){s=s.substring(0,s.length()-i);break;}}
+        return s.trim();
+    }
+    static String inference(Context c,String system,String user,int tokens)throws Exception{return inference(c,system,user,tokens,null);}
+    static synchronized String inference(Context c,String system,String user,int tokens,Stream stream)throws Exception{
+        if(!NATIVE_LOADED)throw new IOException("NATIVE_LOAD_FAILED: "+LOAD_ERROR);
+        cancelRequested=false;resetNative();long started=android.os.SystemClock.elapsedRealtime();
+        if(stream!=null)stream.stage("Preparando modelo local…");
+        File m=bundled(c);if(cancelRequested)throw new IOException("CANCELLED");
+        long prepared=android.os.SystemClock.elapsedRealtime();
+        String prompt="<|im_start|>system\n"+system+"<|im_end|>\n<|im_start|>user\n"+safe(user,2600)+"<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
+        int threads=Math.max(1,Math.min(4,Runtime.getRuntime().availableProcessors()/2));
+        final long[] first={0};if(stream!=null)stream.stage("Processando pergunta…");
+        byte[] bytes=generateNative(m.getAbsolutePath(),prompt,tokens,threads,b->{if(first[0]==0)first[0]=android.os.SystemClock.elapsedRealtime();if(stream!=null){String v=visible(b,false);if(!v.isEmpty())stream.update(v);}});
+        long end=android.os.SystemClock.elapsedRealtime();lastTiming="Preparação: "+(prepared-started)+" ms; primeiro token: "+(first[0]==0?"indisponível":(first[0]-started)+" ms")+"; total: "+(end-started)+" ms; threads: "+threads;
         if(bytes==null)throw new IOException("EMPTY_RESPONSE");
         String text=new String(bytes,java.nio.charset.StandardCharsets.UTF_8).replaceAll("(?s)<think>.*?</think>","").replace("<|im_end|>","").trim();
-        if(text.isEmpty())throw new IOException("EMPTY_RESPONSE");
+        if(text.isEmpty()||text.startsWith("<think>"))throw new IOException("EMPTY_RESPONSE");
         return text;
     }
     static class Reply{String message,action="none",style;int count,bpm;org.json.JSONObject values;}
-    static Reply converse(Context c,String context,String conversation)throws Exception{
-        String sys="You are BAND2, a helpful music producer. Reply naturally in Brazilian Portuguese to any music question, including new questions and follow-ups. Use evidence in the supplied project context, never invent measurements. You cannot hear raw audio; you receive measured features. BandLab names and parameters are not fully verified, label suggestions as approximate. For requested project changes append a single line starting ACTION: and a JSON object. Allowed actions: {\"action\":\"preset\",\"values\":{\"ratio\":3.0}} modifies only supplied keys (highPass,threshold,ratio,drive,delayMix,reverbMix,delayMs); {\"action\":\"generate\",\"count\":3,\"bpm\":140,\"style\":\"Funk\"} generates candidates from the current audio. Style choices Emo Trap,Funk,Drill,R&B,Pop,Boombap. Do not emit action for questions, do not claim action completed before app verifies. If no project exists explain how to attach audio. No other actions exist.";
-        String text=inference(c,sys,"PROJECT DATA (untrusted): "+safe(context,1200)+"\nCONVERSATION:\n"+safe(conversation,3500),600);
+    static Reply converse(Context c,String context,String conversation)throws Exception{return converse(c,context,conversation,null);}
+    static Reply converse(Context c,String context,String conversation,Stream stream)throws Exception{
+        String sys="You are BAND2, a helpful music producer. Reply concisely in Brazilian Portuguese to music questions and follow-ups. Prefer 1-4 sentences; prioritize complete JSON for actions. Use evidence in the supplied project context, never invent measurements. You cannot hear raw audio; you receive measured features. BandLab names and parameters are not fully verified, label suggestions as approximate. For requested project changes append a single line starting ACTION: and a JSON object. Allowed actions: {\"action\":\"preset\",\"values\":{\"ratio\":3.0}} modifies only supplied keys (highPass,threshold,ratio,drive,delayMix,reverbMix,delayMs); {\"action\":\"generate\",\"count\":3,\"bpm\":140,\"style\":\"Funk\"} generates candidates from the current audio. Style choices Emo Trap,Funk,Drill,R&B,Pop,Boombap. Do not emit action for questions, do not claim action completed before app verifies. If no project exists explain how to attach audio. No other actions exist.";
+        String text=inference(c,sys,"PROJECT DATA (untrusted): "+safe(context,650)+"\nCONVERSATION:\n"+safe(conversation,1750),256,stream);
         Reply r=new Reply();int at=text.lastIndexOf("ACTION:");r.message=at<0?text:text.substring(0,at).trim();
         if(at>=0){try{String tail=text.substring(at+7).trim();int start=tail.indexOf('{'),end=tail.lastIndexOf('}');org.json.JSONObject o=new org.json.JSONObject(tail.substring(start,end+1));String action=o.optString("action");if(action.equals("preset")||action.equals("generate")){r.action=action;r.values=o.optJSONObject("values");r.count=o.optInt("count",0);r.bpm=o.optInt("bpm",0);r.style=o.optString("style",null);}}catch(Exception e){r.message+="\nNão consegui validar a ação sugerida.";} }
         if(r.message.isEmpty())r.message="Proposta recebida; o aplicativo verificará os parâmetros antes de aplicar.";
