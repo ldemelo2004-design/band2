@@ -197,7 +197,8 @@ public final class MainActivity extends Activity {
     }
     void releaseRecorder(){if(recorder!=null){try{recorder.release();}catch(Exception ignored){}recorder=null;}}
     @Override public void onRequestPermissionsResult(int req,String[] p,int[] g){super.onRequestPermissionsResult(req,p,g);if(req==MIC&&g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)toggleRecord();}
-    void load(Uri uri,boolean persist){loadRole(uri,persist,beatOnly.isChecked());}\n    void loadRole(Uri uri,boolean persist,boolean role){
+    void load(Uri uri,boolean persist){loadRole(uri,persist,beatOnly.isChecked());}
+    void loadRole(Uri uri,boolean persist,boolean role){
         task("Decodificando e analisando áudio…",()->{
             float[] audio=AudioIO.decode(this,uri);
             AudioEngine.Analysis a=AudioEngine.analyze(audio);MusicFeatures.Result f=MusicFeatures.analyze(audio);
