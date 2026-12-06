@@ -1,0 +1,46 @@
+{
+  "verified": "2026-12-06",
+  "source": "https://www.bandlab.com/fx",
+  "limitFree": 10,
+  "entitlementVerified": false,
+  "effects": [
+    {
+      "name": "Graphic EQ",
+      "controls": [
+        "100",
+        "200",
+        "400",
+        "800",
+        "1.6k",
+        "3.2k",
+        "6.4k",
+        "Level"
+      ],
+      "unit": "dB",
+      "range": null
+    },
+    {
+      "name": "Studio Reverb",
+      "controls": [
+        "Mix",
+        "Size",
+        "Tone"
+      ],
+      "unit": "%",
+      "range": null
+    },
+    {
+      "name": "FBK Compressor",
+      "source": "https://blog.bandlab.com/how-to-build-a-vocal-chain-fx-preset-generator/",
+      "controlsVerified": false
+    },
+    {
+      "name": "DeEsser",
+      "controls": [
+        "Threshold",
+        "Frequency"
+      ],
+      "range": null
+    }
+  ]
+}

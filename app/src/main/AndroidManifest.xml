@@ -1,8 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <queries><package android:name="com.bandlab.bandlab"/></queries>
     <application android:theme="@style/AppTheme" android:label="BAND2" android:allowBackup="false" android:supportsRtl="true" android:icon="@drawable/ic_band2">
-        <activity android:name=".ZeroBleedActivity" android:exported="false" android:screenOrientation="portrait"/>
-        <activity android:name=".MainActivity" android:exported="true">
+        <activity android:name=".ArtistActivity" android:screenOrientation="portrait" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
     </application>
