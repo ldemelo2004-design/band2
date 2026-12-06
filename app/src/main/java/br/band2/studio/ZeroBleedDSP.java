@@ -64,7 +64,7 @@ final class ZeroBleedDSP {
         double erle=10*Math.log10((before+1e-10)/(after+1e-10));
         double corr=Math.abs(correlation(ref,mic,lag,0,Math.min(CAL-SR/10,ref.length),4));
         boolean reliable=before>1e-5&&erle>=2.0&&Double.isFinite(erle);
-        int align=lag-delay;int available=Math.min(takeLength,Math.min(ref.length-START-align,mic.length-START-lag));
+        int align=lag-delay;int available=Math.min(takeLength,Math.min(ref.length-START,mic.length-START-lag));
         if(available<SR/4)throw new IllegalArgumentException("Nenhuma tomada completa capturada.");
         float[] out=new float[takeLength];
         int clipped=0;

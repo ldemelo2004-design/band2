@@ -50,7 +50,8 @@ public final class ZeroBleedActivity extends Activity {
   add(result,text("Recuperação vocal",20,Color.WHITE,true),0);quality=text("Nenhuma tomada.",13,MUTED,false);add(result,quality,8);
   strength=slider(result,"Isolamento",85);
   add(result,button("Reprocessar isolamento",this::recover,false),8);
-  add(result,button("Ouvir microfone original",()->play("microfone-original.wav"),false),8);
+  add(result,button("Ouvir voz captada (sem isolamento)",()->play("vocal-capturado-alinhado.wav"),false),8);
+  add(result,button("Ouvir microfone bruto (com calibração)",()->play("microfone-original.wav"),false),6);
   add(result,button("Ouvir vocal isolado",()->play("vocal-isolado.wav"),false),6);
   add(result,button("Ouvir vocal com preset",()->play("vocal-preset.wav"),false),6);
   add(result,button("Ouvir mix",()->play("mix.wav"),false),6);
@@ -84,6 +85,7 @@ public final class ZeroBleedActivity extends Activity {
   worker.execute(()->{try{
    float[] ref=ZeroBleedCapture.readResampled(t.reference,t.rate),mic=ZeroBleedCapture.readResampled(t.raw,t.rate);
    ZeroBleedDSP.Result r=ZeroBleedDSP.recover(ref,mic,beat.length,amount);
+   float[] captured=new float[beat.length];int offset=ZeroBleedDSP.START+r.delay;int available=Math.min(captured.length,Math.max(0,mic.length-offset));available=Math.min(available,Math.max(0,ref.length-ZeroBleedDSP.START));if(available>0)System.arraycopy(mic,offset,captured,0,available);write(new File(t.directory,"vocal-capturado-alinhado.wav"),captured);ref=null;mic=null;captured=null;
    float[] clean=r.vocal;AudioEngine.Analysis va=null;try{va=AudioEngine.analyze(clean);}catch(IllegalArgumentException ignored){}
    if(va!=null){va.root=key;va.minor=minor;}
    float[] treated=AudioEngine.process(va==null?clean:StudioDSP.tune(clean,va,.45),preset),song=StudioDSP.mix(treated,beat,.85,.65);
