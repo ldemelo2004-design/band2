@@ -91,8 +91,10 @@ internal class ArtistViewModel(app: Application): AndroidViewModel(app) {
     private var aiCancelled=false
     fun generate(refine:Boolean=false){
         val a=analysis?:return;val f=features?:return
-        if(busy||aiBusy)return
-                execute("Creating measured vocal preset…"){
+        if (busy || aiBusy) {
+            return
+        }
+        execute("Creating measured vocal preset…") {
             val result=withContext(Dispatchers.Default){ArtistEngine.measuredPlan(a,f,bpm,ArtistEngine.defaultChoice(direction,a,f))}
             previousPlan=plan;plan=result;renderCurrent=false;page="Project";persist();status="Measured preset ready — record now or refine with AI."
         }
