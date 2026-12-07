@@ -21,4 +21,14 @@ public class ZeroBleedDSPTest {
   for(int i=0;i<ref.length;i++){ref[i]=(rng.nextFloat()-.5f)*.4f;mic[i+delay]=ref[i]*.5f;}
   ZeroBleedDSP.Result out=ZeroBleedDSP.recover(ref,mic,n,0);for(int i=0;i<n;i++)assertEquals(mic[ZeroBleedDSP.START+out.delay+i],out.vocal[i],1e-6);
  }
+ @Test public void overlapSaveMatchesDirectFilter(){
+  Random rng=new Random(7);float[] ref=new float[23000];for(int i=0;i<ref.length;i++)ref[i]=(rng.nextFloat()-.5f);
+  int[] taps={0,17,48,255,767};double[] coeff={.4,-.1,.07,.2,-.03};
+  float[] result=ZeroBleedDSP.predictRange(ref,500,20000,taps,coeff,()->false);
+  for(int i=0;i<result.length;i++)assertEquals(ZeroBleedDSP.predict(ref,500+i,taps,coeff),result[i],1e-5);
+ }
+ @Test public void recoveryCanCancel(){
+  float[] x=new float[ZeroBleedDSP.START+ZeroBleedDSP.SR];
+  try{ZeroBleedDSP.recover(x,x,ZeroBleedDSP.SR,1,()->true);fail("Expected cancellation");}catch(java.util.concurrent.CancellationException expected){}
+ }
 }

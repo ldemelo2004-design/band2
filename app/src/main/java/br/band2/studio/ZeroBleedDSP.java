@@ -17,7 +17,8 @@ final class ZeroBleedDSP {
         for(int i=from;i<to&&i+delay<y.length;i+=step){double a=sample(x,i),b=sample(y,i+delay);xy+=a*b;xx+=a*a;yy+=b*b;}
         return xy/Math.sqrt(xx*yy+1e-15);
     }
-    static int findDelay(float[] ref,float[] mic){
+    static int findDelay(float[] ref,float[] mic){return findDelay(ref,mic,()->false);}
+    static int findDelay(float[] ref,float[] mic,java.util.function.BooleanSupplier cancelled){
         int end=Math.min(CAL-SR/5,ref.length),max=Math.min(MAX_LAG,mic.length-end);
         if(end<SR/2||max<0)throw new IllegalArgumentException("Calibração incompleta.");
         // Search a decimated, smoothed reference; refine at full resolution.
@@ -25,16 +26,17 @@ final class ZeroBleedDSP {
         float[] r=new float[n],m=new float[n];
         for(int i=0;i<n;i++){float a=0,b=0;for(int j=0;j<step;j++){a+=sample(ref,i*step+j);b+=sample(mic,i*step+j);}r[i]=a/step;m[i]=b/step;}
         int coarseEnd=end/step,lag=0;double best=-1;
-        for(int k=0;k<=max/step;k++){if((k&127)==0&&Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException("Recuperação cancelada");double c=Math.abs(correlation(r,m,k,0,coarseEnd,3));if(c>best){best=c;lag=k*step;}}
+        for(int k=0;k<=max/step;k++){if((k&127)==0&&(cancelled.getAsBoolean()||Thread.currentThread().isInterrupted()))throw new java.util.concurrent.CancellationException("Recuperação cancelada");double c=Math.abs(correlation(r,m,k,0,coarseEnd,3));if(c>best){best=c;lag=k*step;}}
         best=-1;int fine=lag;
         for(int d=Math.max(0,lag-24);d<=Math.min(max,lag+24);d++){double c=Math.abs(correlation(ref,mic,d,0,end,4));if(c>best){best=c;fine=d;}}
         return fine;
     }
-    static Result recover(float[] ref,float[] mic,int takeLength,double strength){
+    static Result recover(float[] ref,float[] mic,int takeLength,double strength){return recover(ref,mic,takeLength,strength,()->false);}
+    static Result recover(float[] ref,float[] mic,int takeLength,double strength,java.util.function.BooleanSupplier cancelled){
         if(ref.length<START+SR/4||mic.length<START+SR/4)throw new IllegalArgumentException("Gravação incompleta. Aguarde o início do beat.");
         if(!Double.isFinite(strength))throw new IllegalArgumentException("Força inválida.");
         strength=Math.max(0,Math.min(1,strength));
-        int lag=findDelay(ref,mic);
+        int lag=findDelay(ref,mic,cancelled);
         // Allow early reflections preceding the strongest correlation peak.
         int delay=Math.max(0,lag-48),trainEnd=Math.min(CAL*3/4,Math.min(ref.length,mic.length-delay));
         double[] h=new double[TAPS];
@@ -71,10 +73,13 @@ final class ZeroBleedDSP {
         // A blockwise reference-coherence safety gate prevents subtraction when
         // the measured local echo estimate is inconsistent with the current mic.
         int block=SR/20;double previous=0;float[] estimates=new float[block];
+        // For long takes, FFT overlap-save computes the same calibrated sparse FIR.
+        // Short takes and calibration retain the reference direct convolution.
+        float[] predictions=reliable&&strength>0&&available>SR*5?predictRange(ref,START+align,available,taps,coeff,cancelled):null;
         for(int from=0;from<available;from+=block){
             int end=Math.min(available,from+block);double xy=0,xx=0,yy=0;
-            if(Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException("Recuperação cancelada");
-            for(int j=from;j<end;j++){int i=START+j+align;double p=predict(ref,i,taps,coeff),y=mic[i+delay];estimates[j-from]=(float)p;xy+=p*y;xx+=p*p;yy+=y*y;}
+            if(cancelled.getAsBoolean()||Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException("Recuperação cancelada");
+            for(int j=from;j<end;j++){int i=START+j+align;double p=!reliable||strength==0?0:predictions!=null?predictions[j]:predict(ref,i,taps,coeff),y=mic[i+delay];estimates[j-from]=(float)p;xy+=p*y;xx+=p*p;yy+=y*y;}
             double g=0;
             if(reliable&&xx>1e-8&&yy>1e-8){
                 // Keep a conservative frozen model. Never fit new coefficients to singing.
@@ -89,6 +94,24 @@ final class ZeroBleedDSP {
             previous=g;
         }
         return new Result(out,lag,erle,corr,clipped/(double)Math.max(1,available),reliable);
+    }
+    static float[] predictRange(float[] x,int start,int count,int[] taps,double[] coeff,java.util.function.BooleanSupplier cancelled){
+        final int n=4096,overlap=TAPS-1,hop=n-overlap;
+        double[] hr=new double[n],hi=new double[n],re=new double[n],im=new double[n];
+        for(int k=0;k<taps.length;k++)hr[taps[k]]+=coeff[k];
+        MusicFeatures.fft(hr,hi);
+        float[] result=new float[count];
+        for(int offset=0;offset<count;offset+=hop){
+            if(cancelled.getAsBoolean()||Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException("Recovery cancelled");
+            int origin=start+offset-overlap;
+            for(int i=0;i<n;i++){re[i]=sample(x,origin+i);im[i]=0;}
+            MusicFeatures.fft(re,im);
+            // Inverse FFT via conjugation; output overlap is discarded.
+            for(int i=0;i<n;i++){double r=re[i]*hr[i]-im[i]*hi[i],v=re[i]*hi[i]+im[i]*hr[i];re[i]=r;im[i]=-v;}
+            MusicFeatures.fft(re,im);
+            for(int j=0;j<Math.min(hop,count-offset);j++)result[offset+j]=(float)(re[overlap+j]/n);
+        }
+        return result;
     }
     static double predict(float[] x,int i,int[] taps,double[] coeff){double y=0;for(int k=0;k<taps.length;k++)y+=coeff[k]*sample(x,i-taps[k]);return y;}
     /** Resample PCM for legacy 22.05 kHz effect chain. Box averaging provides

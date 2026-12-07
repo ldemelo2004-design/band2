@@ -30,14 +30,12 @@ public final class AudioEngine {
         for(int i=0;i<n;i++){double v=a[start+i*step]-avg;energy+=v*v;}
         if(energy/n<0.000025)return 0;
         int min=SR/step/850,max=Math.min(n/2,SR/step/65);
-        double[] c=new double[max+2];
+        double[] c=new double[max+2],centered=new double[n],prefix=new double[n+1];
+        for(int i=0;i<n;i++){centered[i]=a[start+i*step]-avg;prefix[i+1]=prefix[i]+centered[i]*centered[i];}
         double best=0;
         for(int lag=min;lag<=max;lag++){
-            double xy=0,xx=0,yy=0;
-            for(int i=0;i<n-lag;i++){
-                double x=a[start+i*step]-avg,y=a[start+(i+lag)*step]-avg;
-                xy+=x*y;xx+=x*x;yy+=y*y;
-            }
+            double xy=0,xx=prefix[n-lag],yy=prefix[n]-prefix[lag];
+            for(int i=0;i<n-lag;i++)xy+=centered[i]*centered[i+lag];
             c[lag]=xy/Math.sqrt(xx*yy+1e-15);best=Math.max(best,c[lag]);
         }
         if(best<0.68)return 0;
