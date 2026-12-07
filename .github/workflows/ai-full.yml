@@ -16,7 +16,7 @@ concurrency:
 jobs:
   acceptance:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     env:
       BAND2_MODEL: full
       BAND2_ABI: x86_64
@@ -33,6 +33,8 @@ jobs:
         run: bash scripts/build-ai.sh
       - name: Unit tests and lint
         run: gradle --no-daemon :app:testDebugUnitTest :app:lintDebug
+      - name: Build full APK and test APK before emulator boot
+        run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -44,10 +46,11 @@ jobs:
           arch: x86_64
           target: google_apis
           ram-size: 6144M
+          cores: 4
           disk-size: 12G
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: gradle --no-daemon :app:connectedDebugAndroidTest
+          script: bash scripts/test-full-apk.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
