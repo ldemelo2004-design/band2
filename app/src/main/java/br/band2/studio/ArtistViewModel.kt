@@ -53,7 +53,7 @@ internal class ArtistViewModel(app: Application): AndroidViewModel(app) {
     init { refresh() }
     fun refresh(){projects=base.listFiles{f -> f.isDirectory && File(f,"project.json").isFile}?.sortedByDescending{it.lastModified()} ?: emptyList()}
     private fun execute(label:String, work:suspend CoroutineScope.()->Unit){
-        if(busy)return
+        if(busy||aiBusy)return
         stopPlayback();busy=true;cancelRequested=false;status=label
         task=viewModelScope.launch {
             try { work(); }
@@ -63,7 +63,7 @@ internal class ArtistViewModel(app: Application): AndroidViewModel(app) {
             finally{busy=false;recording=false;inference=false;recordingJob=false}
         }
     }
-    fun cancel(){if(recording){capture?.stop();status="Finishing take…";return};if(inference){cancelRequested=true;LocalAI.cancel();status="Cancelling model…"}else if(busy&&recordingJob){cancelRequested=true;status="Finishing current recovery stage — raw take retained."}else if(busy){task?.cancel()}}
+    fun cancel(){if(aiBusy){cancelAI();return};if(recording){capture?.stop();status="Finishing take…";return};if(inference){cancelRequested=true;LocalAI.cancel();status="Cancelling model…"}else if(busy&&recordingJob){cancelRequested=true;status="Finishing current recovery stage — raw take retained."}else if(busy){task?.cancel()}}
     fun onBackground(){if(recording)capture?.stop();stopPlayback()}
     private fun wave(a:FloatArray):List<Float> = (0 until 96).map { i -> val from=i*a.size/96; val to=(i+1)*a.size/96; var p=0f;for(j in from until to) p=maxOf(p,kotlin.math.abs(a[j]));p }
     fun importBeat(uri:Uri){
@@ -80,28 +80,46 @@ internal class ArtistViewModel(app: Application): AndroidViewModel(app) {
             val original=dir.listFiles()!!.first{it.name.startsWith("original.")}
             val data=withContext(Dispatchers.Default){val a=AudioIO.decode(context,Uri.fromFile(original));require(a.size>=AudioEngine.SR*3){"Choose at least three seconds of audio."};val b=AudioEngine.analyze(a,false);val f=MusicFeatures.analyze(a);b.root=f.root;b.minor=f.minor;b.keyConfidence=f.keyConfidence;Triple(a,b,f)}
             val w=withContext(Dispatchers.Default){wave(data.first)}
-            project=dir;beat=data.first;analysis=data.second;features=data.third;filename=name;duration=data.first.size.toDouble()/AudioEngine.SR;bpm=data.second.bpm.takeIf{it in 60.0..200.0}?:120.0;key=if(data.third.keyConfidence>.025)data.third.key().replace("menor","Minor").replace("maior","Major") else "Uncertain • "+data.third.key().replace("menor","Minor").replace("maior","Major");waveform=w;plan=null;takeDir=null;mixFile=null;advice="";quality="";page="Create";persist();status="Analysis ready. Review the key and tempo before generation."
+            project=dir;beat=data.first;analysis=data.second;features=data.third;filename=name;duration=data.first.size.toDouble()/AudioEngine.SR;bpm=data.second.bpm.takeIf{it in 60.0..200.0}?:120.0;key=if(data.third.keyConfidence>.025)data.third.key().replace("menor","Minor").replace("maior","Major") else "Uncertain • "+data.third.key().replace("menor","Minor").replace("maior","Major");waveform=w;plan=null;takeDir=null;mixFile=null;advice="";quality="";page="Create";persist();status="Analysis ready. Create a measured preset or refine it with the local AI."
         }
     }
+    var aiBusy by mutableStateOf(false)
+    var aiStatus by mutableStateOf("")
+    private var aiJob:Job?=null
+    private var aiCancelled=false
     fun generate(refine:Boolean=false){
         val a=analysis?:return;val f=features?:return
-        execute("Preparing embedded Artist AI…"){
-            require(LocalAI.available(context)){"AI runtime is missing. Install the complete Artist APK."}
-            inference=true
-            val previous=if(refine)plan?.let{StudioDSP.json(it.preset)}?:"" else ""
-            val system="You are a music producer. Output ONLY one compact JSON object in English. Schema: {name:string,preset:{highPass:number,threshold:number,ratio:number,drive:number,delayMix:number,reverbMix:number,delayMs:number},coach:string,notes:[MIDI integers],lyrics:string}. highPass 40..250 Hz, threshold -40..-5 dB, ratio 1..12, drive 0.5..2.5, delayMix/reverbMix 0..0.45, delayMs 30..1000. Choose useful values from the beat features; voice thresholds are provisional. Give 3-8 melody MIDI notes within MIDI 48..76 in the specified key. Coach must give practical singing directions. Lyrics optional original phrase. Do not invent measurements."
-            val evidence="Tempo ${bpm.toInt()} BPM; key $key (candidate), root pitch class ${f.root}; low ${(f.lowRatio*100).toInt()}%, mid ${(f.midRatio*100).toInt()}%, high ${(f.highRatio*100).toInt()}%; RMS ${a.rms}; direction $direction; request ${request.take(350)}; previous $previous"
-            val parsed=withContext(Dispatchers.IO){var failure:Exception?=null;var parsed:ArtistPlan?=null;for(attempt in 0..1){if(cancelRequested)throw CancellationException();val result=LocalAI.inference(context,system,evidence+if(attempt==0)"" else "\nPrevious output was invalid. Return only complete compact JSON with all keys and in-key notes.",512,object:LocalAI.Stream{override fun update(text:String){viewModelScope.launch{if(busy&&!cancelRequested)status="Artist AI generating plan…"}};override fun stage(name:String){viewModelScope.launch{if(busy&&!cancelRequested)status="Artist AI preparing or analyzing…"}}});try{parsed=ArtistEngine.plan(result,f.root,f.minor,bpm);break}catch(e:Exception){failure=e}};parsed?:throw (failure?:IllegalStateException("Invalid AI plan"))}
-            if(cancelRequested)throw CancellationException()
-            plan=parsed;page="Project";persist();status="AI vocal plan ready."
+        if(busy||aiBusy)return
+        val current=plan
+        execute("Creating measured vocal preset…"){
+            val result=withContext(Dispatchers.Default){ArtistEngine.measuredPlan(a,f,bpm,ArtistEngine.defaultChoice(direction,a,f))}
+            plan=result;page="Project";persist();status="Measured preset ready — record now or refine with AI."
         }
     }
+    fun refineAI(){
+        val a=analysis?:return;val f=features?:return;val owner=project?:return
+        if(busy||aiBusy||recording)return
+        if(!LocalAI.available(context)){status="Embedded AI unavailable. Use the measured preset.";return}
+        val tempo=bpm;val style=direction;val prompt=request;aiBusy=true;aiCancelled=false;aiStatus="Preparing embedded AI…"
+        aiJob=viewModelScope.launch{
+            try{
+                val result=withContext(Dispatchers.IO){ArtistEngine.select(context,a,f,tempo,style,prompt,object:LocalAI.Stream{
+                    override fun update(text:String){}
+                    override fun stage(name:String){viewModelScope.launch{if(aiBusy&&!aiCancelled)aiStatus=name}}
+                })}
+                if(!aiCancelled&&project==owner){plan=result;persist();aiStatus="AI-selected treatment ready. Reapply it to an existing take if desired."}
+            }catch(e:Exception){aiStatus=if(aiCancelled)"AI cancelled. Your preset is retained." else "AI refinement failed: "+(e.message?:e.javaClass.simpleName)+". Measured preset retained."}
+            catch(e:OutOfMemoryError){aiStatus="AI memory limit reached. Measured preset retained."}
+            finally{aiBusy=false}
+        }
+    }
+    fun cancelAI(){if(aiBusy){aiCancelled=true;LocalAI.cancel();aiStatus="Cancelling AI…"}}
     fun ask(){
-        val question=request.trim();if(question.isEmpty()||plan==null)return
+        val question=request.trim();if(question.isEmpty()||plan==null||busy||aiBusy)return
         execute("Artist AI is reviewing your project…"){
             inference=true;advice=""
             val current=plan!!
-            val result=withContext(Dispatchers.IO){LocalAI.inference(context,"You are the user's practical vocal coach. Answer in their language, concise, grounded in project data; do not claim to hear audio or execute tools. Give a short next exercise.","Beat $key, $bpm BPM. Preset ${StudioDSP.json(current.preset)}. Guidance ${current.coaching}. Measured recording report: $quality. User: ${question.take(500)}",220,object:LocalAI.Stream{override fun update(text:String){viewModelScope.launch{advice=text}}})}
+            val result=withContext(Dispatchers.IO){LocalAI.inference(context,"You are the user's practical vocal coach. Answer in their language, concise, grounded in project data; do not claim to hear audio or execute tools. Give a short next exercise.","Beat $key, $bpm BPM. Preset ${StudioDSP.json(current.preset)}. Guidance ${current.coaching}. Measured recording report: $quality. User: ${question.take(500)}",96,object:LocalAI.Stream{override fun update(text:String){viewModelScope.launch{advice=text}}})}
             if(cancelRequested)throw CancellationException()
             advice=result;status="Guidance ready."
         }
@@ -139,9 +157,9 @@ internal class ArtistViewModel(app: Application): AndroidViewModel(app) {
         }
         quality=result;mixFile=File(t.directory,"mix.wav");persist();status="Take rendered. Listen and compare before exporting."
     }
-    fun guideText():String=plan?.let{ArtistEngine.guide(it.preset,key,bpm)}?:""
+    fun guideText():String=plan?.let{(if(it.ai)"AI-selected treatment" else "Measured DSP draft")+"\n"+ArtistEngine.guide(it.preset,key,bpm)}?:""
     private suspend fun persist(){val dir=project?:return;val current=plan;val o=JSONObject().put("filename",filename).put("bpm",bpm).put("key",key).put("direction",direction).put("take",takeDir?.name).put("quality",quality)
-        if(current!=null){o.put("preset",JSONObject(StudioDSP.json(current.preset)));o.put("coach",current.coaching);o.put("notes",JSONArray(current.notes));o.put("lyrics",current.lyric)}
+        if(current!=null){o.put("ai",current.ai);o.put("preset",JSONObject(StudioDSP.json(current.preset)));o.put("coach",current.coaching);o.put("notes",JSONArray(current.notes));o.put("lyrics",current.lyric)}
         withContext(Dispatchers.IO){val tmp=File(dir,"project.tmp");tmp.writeText(o.toString());require(tmp.renameTo(File(dir,"project.json"))){"Unable to save project"}}
         refresh()
     }
@@ -149,9 +167,9 @@ internal class ArtistViewModel(app: Application): AndroidViewModel(app) {
         val o=withContext(Dispatchers.IO){JSONObject(File(dir,"project.json").readText())};val original=dir.listFiles()?.firstOrNull{it.name.startsWith("original.")}?:error("Original audio missing")
         val data=withContext(Dispatchers.Default){val x=AudioIO.decode(context,Uri.fromFile(original));val a=AudioEngine.analyze(x,false);val f=MusicFeatures.analyze(x);a.root=f.root;a.minor=f.minor;Triple(x,a,f)}
         project=dir;beat=data.first;analysis=data.second;features=data.third;waveform=withContext(Dispatchers.Default){wave(data.first)};filename=o.getString("filename");duration=data.first.size.toDouble()/AudioEngine.SR;bpm=o.optDouble("bpm",120.0);key=o.optString("key");direction=o.optString("direction","Automatic")
-        plan=o.optJSONObject("preset")?.let{val notes=o.optJSONArray("notes");ArtistPlan(StudioDSP.parse(it.toString()),o.optString("coach"),(0 until (notes?.length()?:0)).map{n->notes!!.getInt(n)},o.optString("lyrics"),true)}
+        plan=o.optJSONObject("preset")?.let{val notes=o.optJSONArray("notes");ArtistPlan(StudioDSP.parse(it.toString()),o.optString("coach"),(0 until (notes?.length()?:0)).map{n->notes!!.getInt(n)},o.optString("lyrics"),o.optBoolean("ai",false))}
         takeDir=o.optString("take").takeIf{it.matches(Regex("[a-f0-9-]{36}"))}?.let{File(dir,"takes/$it")};mixFile=takeDir?.let{File(it,"mix.wav").takeIf(File::isFile)};quality=o.optString("quality");advice="";page=if(plan==null)"Create" else "Project";status="Project restored."
     }}
     fun export(uri:Uri,zip:Boolean){val dir=project?:return;val text=guideText();val take=takeDir;execute("Exporting…"){withContext(Dispatchers.IO){val out=context.contentResolver.openOutputStream(uri,"w")?:error("Cannot open destination");out.use{if(!zip)it.write(text.toByteArray())else ZipOutputStream(it.buffered()).use{z->fun add(f:File){if(!f.isFile)return;z.putNextEntry(ZipEntry(f.name));f.inputStream().use{src->src.copyTo(z)};z.closeEntry()};z.putNextEntry(ZipEntry("BandLab-guide.txt"));z.write(text.toByteArray());z.closeEntry();dir.listFiles()?.filter{f->f.name.startsWith("original.")}?.forEach{f->add(f)};take?.listFiles()?.filter{f->f.isFile&&!f.name.endsWith(".tmp")}?.forEach{f->add(f)}}}};status="Export complete."}}
-    override fun onCleared(){capture?.abort();LocalAI.cancel();stopPlayback();super.onCleared()}
+    override fun onCleared(){capture?.abort();aiCancelled=true;LocalAI.cancel();stopPlayback();super.onCleared()}
 }

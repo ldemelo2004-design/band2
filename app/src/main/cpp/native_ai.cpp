@@ -24,10 +24,10 @@ static void fail(JNIEnv *e,const char *s){e->ThrowNew(e->FindClass("java/io/IOEx
 using Clock=std::chrono::steady_clock;
 struct Deadline { Clock::time_point until; };
 static bool abort_decode(void *data){return cancelled.load()||Clock::now()>=static_cast<Deadline*>(data)->until;}
-static std::string generate(const std::string &path,const std::string &prompt,int maxTokens,int threads,const std::function<void(const std::string&)> &progress){
+static std::string generate(const std::string &path,const std::string &prompt,int maxTokens,int threads,bool selection,const std::function<void(const std::string&)> &progress){
     std::lock_guard<std::mutex> guard(lock);
     if(cancelled)throw std::runtime_error("CANCELLED");
-    Deadline deadline{Clock::now()+std::chrono::seconds(240)};
+    Deadline deadline{Clock::now()+std::chrono::seconds(selection?75:150)};
     if(!initialized){llama_backend_init();initialized=true;}
     if(!model||loaded!=path){
         if(model){llama_model_free(model);model=nullptr;}
@@ -52,10 +52,11 @@ static std::string generate(const std::string &path,const std::string &prompt,in
         if(llama_decode(ctx.get(),batch)!=0)throw std::runtime_error(cancelled?"CANCELLED":abort_decode(&deadline)?"TIMEOUT":"PROMPT_DECODE_FAILED");
     }
     std::unique_ptr<llama_sampler,decltype(&llama_sampler_free)> sm(llama_sampler_chain_init(llama_sampler_chain_default_params()),llama_sampler_free);
+    if(selection){auto grammar=llama_sampler_init_grammar(vocab,"root ::= [0-5]","root");if(!grammar)throw std::runtime_error("GRAMMAR_FAILED");llama_sampler_chain_add(sm.get(),grammar);llama_sampler_chain_add(sm.get(),llama_sampler_init_greedy());}else{
     llama_sampler_chain_add(sm.get(),llama_sampler_init_top_k(40));
     llama_sampler_chain_add(sm.get(),llama_sampler_init_top_p(.9f,1));
     llama_sampler_chain_add(sm.get(),llama_sampler_init_temp(.35f));
-    llama_sampler_chain_add(sm.get(),llama_sampler_init_dist(42));
+    llama_sampler_chain_add(sm.get(),llama_sampler_init_dist(42));}
     std::string out;auto last=Clock::now();
     for(int i=0;i<maxTokens;i++){
         if(abort_decode(&deadline))throw std::runtime_error(cancelled?"CANCELLED":"TIMEOUT");
@@ -63,6 +64,7 @@ static std::string generate(const std::string &path,const std::string &prompt,in
         if(llama_vocab_is_eog(vocab,token))break;
         char b[512];int len=llama_token_to_piece(vocab,token,b,sizeof(b),0,false);
         if(len>0)out.append(b,len);
+        if(selection && out.size()==1 && out[0]>='0' && out[0]<='5'){progress(out);return out;}
         if(i==0||Clock::now()-last>=std::chrono::milliseconds(100)){progress(out);last=Clock::now();}
         auto batch=llama_batch_get_one(&token,1);
         if(llama_decode(ctx.get(),batch)!=0)throw std::runtime_error(cancelled?"CANCELLED":abort_decode(&deadline)?"TIMEOUT":"TOKEN_DECODE_FAILED");
@@ -71,11 +73,11 @@ static std::string generate(const std::string &path,const std::string &prompt,in
     if(out.empty())throw std::runtime_error("EMPTY_RESPONSE");
     return out;
 }
-extern "C" JNIEXPORT jbyteArray JNICALL Java_br_band2_studio_LocalAI_generateNative(JNIEnv *e,jclass,jstring path,jstring prompt,jint n,jint threads,jobject listener){
+extern "C" JNIEXPORT jbyteArray JNICALL Java_br_band2_studio_LocalAI_generateNative(JNIEnv *e,jclass,jstring path,jstring prompt,jint n,jint threads,jboolean selection,jobject listener){
     try{
         jmethodID method=nullptr;if(listener){jclass cls=e->GetObjectClass(listener);method=e->GetMethodID(cls,"onBytes","([B)V");e->DeleteLocalRef(cls);}
         auto emit=[&](const std::string &s){if(!method||s.empty()||e->ExceptionCheck())return;auto a=e->NewByteArray((jsize)s.size());if(!a)return;e->SetByteArrayRegion(a,0,(jsize)s.size(),reinterpret_cast<const jbyte*>(s.data()));e->CallVoidMethod(listener,method,a);e->DeleteLocalRef(a);if(e->ExceptionCheck())throw std::runtime_error("CALLBACK_FAILED");};
-        auto out=generate(from_java(e,path),from_java(e,prompt),std::clamp((int)n,1,768),std::clamp((int)threads,1,6),emit);
+        auto out=generate(from_java(e,path),from_java(e,prompt),std::clamp((int)n,1,768),std::clamp((int)threads,1,6),selection==JNI_TRUE,emit);
         auto a=e->NewByteArray((jsize)out.size());if(a)e->SetByteArrayRegion(a,0,(jsize)out.size(),reinterpret_cast<const jbyte*>(out.data()));return a;
     }catch(const std::exception &ex){if(!e->ExceptionCheck())fail(e,ex.what());return nullptr;}catch(...){if(!e->ExceptionCheck())fail(e,"NATIVE_INFERENCE_FAILED");return nullptr;}
 }

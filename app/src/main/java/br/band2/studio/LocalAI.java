@@ -10,7 +10,7 @@ final class LocalAI {
     static { boolean ok=false;String err="";try{System.loadLibrary("band2_llama");ok=true;}catch(Throwable e){err=e.getClass().getSimpleName()+": "+e.getMessage();}NATIVE_LOADED=ok;LOAD_ERROR=err; }
     interface Stream {void update(String text); default void stage(String name){} }
     interface Bytes {void onBytes(byte[] bytes);}
-    private static native byte[] generateNative(String path,String prompt,int tokens,int threads,Bytes callback)throws IOException;
+    private static native byte[] generateNative(String path,String prompt,int tokens,int threads,boolean selection,Bytes callback)throws IOException;
     private static native void resetNative();
     private static native void unloadNative();
     private static volatile boolean cancelRequested=false;
@@ -26,25 +26,28 @@ final class LocalAI {
     }
     static String modelId(Context c){try(InputStream in=c.getAssets().open("model-id.txt")){return new String(readBytes(in),java.nio.charset.StandardCharsets.UTF_8).trim();}catch(IOException e){return "não incluído";}}
     static void install(Context c,Uri u)throws IOException{throw new IOException("Use a distribuição completa: os modelos são incluídos na instalação.");}
-    static File bundled(Context c)throws IOException{
+    static File bundled(Context c)throws IOException{return bundled(c,null);}
+    static File bundled(Context c,Stream stream)throws IOException{
         if(!NATIVE_LOADED)throw new IOException("NATIVE_LOAD_FAILED: "+LOAD_ERROR);
         String id=modelId(c);if(id.equals("não incluído"))throw new IOException("MODEL_NOT_PACKAGED");
         File m=new File(c.getFilesDir(),"producer-"+id.replaceAll("[^a-zA-Z0-9_-]","")+".gguf");
         String expected;try(InputStream in=c.getAssets().open("model-sha.txt")){expected=new String(readBytes(in),java.nio.charset.StandardCharsets.UTF_8).trim();}
         android.content.SharedPreferences pref=c.getSharedPreferences("model-integrity",0);
-        if(m.isFile()&&pref.getString(id,"").equals(expected+":"+m.length()+":"+m.lastModified()))return m;
+        if(m.isFile()&&pref.getString(id,"").equals(expected+":"+m.length()+":"+m.lastModified())){pruneModels(c,m);return m;}
+        unload();pruneModels(c,m);
         long bytes;try(android.content.res.AssetFileDescriptor afd=c.getAssets().openFd("producer.gguf")){bytes=afd.getLength();}
         if(c.getFilesDir().getUsableSpace()<bytes+64L*1024*1024)throw new IOException("STORAGE_LOW: espaço livre insuficiente para preparar modelo de "+bytes/1048576+" MB");
         File tmp=new File(c.getFilesDir(),"bundled.tmp");
         try{
             java.security.MessageDigest digest=java.security.MessageDigest.getInstance("SHA-256");
-            try(InputStream in=c.getAssets().open("producer.gguf");OutputStream out=new BufferedOutputStream(new FileOutputStream(tmp))){byte[] b=new byte[262144];int n;while((n=in.read(b))!=-1){if(cancelRequested)throw new IOException("CANCELLED");out.write(b,0,n);digest.update(b,0,n);}}
+            try(InputStream in=c.getAssets().open("producer.gguf");OutputStream out=new BufferedOutputStream(new FileOutputStream(tmp))){byte[] b=new byte[262144];int n;long done=0,last=0;while((n=in.read(b))!=-1){if(cancelRequested)throw new IOException("CANCELLED");out.write(b,0,n);digest.update(b,0,n);done+=n;if(stream!=null&&done-last>=16L*1024*1024){last=done;stream.stage("Preparing embedded model: "+(100*done/bytes)+"%");}}}
             StringBuilder hex=new StringBuilder();for(byte b:digest.digest())hex.append(String.format(Locale.US,"%02x",b&255));
             if(!expected.equalsIgnoreCase(hex.toString()))throw new IOException("MODEL_HASH_MISMATCH");
             if(!tmp.renameTo(m))throw new IOException("MODEL_WRITE_FAILED");
             pref.edit().putString(id,expected+":"+m.length()+":"+m.lastModified()).apply();return m;
         }catch(Exception e){tmp.delete();throw new IOException(e.getMessage(),e);}
     }
+    private static void pruneModels(Context c,File keep){File[] old=c.getFilesDir().listFiles(f->f.isFile()&&f.getName().matches("producer-[a-zA-Z0-9_-]+\\.gguf")&&!f.equals(keep));if(old!=null)for(File f:old)f.delete();}
     static byte[] readBytes(InputStream in)throws IOException{ByteArrayOutputStream b=new ByteArrayOutputStream();byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1)b.write(buf,0,n);return b.toByteArray();}
     static String safe(String s,int max){if(s==null)return "";s=s.replace("<|","< |").replace("|>","| >");return s.length()>max?s.substring(s.length()-max):s;}
     static String visible(byte[] bytes,boolean complete){
@@ -58,16 +61,18 @@ final class LocalAI {
         return s.trim();
     }
     static String inference(Context c,String system,String user,int tokens)throws Exception{return inference(c,system,user,tokens,null);}
-    static synchronized String inference(Context c,String system,String user,int tokens,Stream stream)throws Exception{
+    static String choose(Context c,String system,String user,Stream stream)throws Exception{return run(c,system,user,4,stream,true);}
+    static String inference(Context c,String system,String user,int tokens,Stream stream)throws Exception{return run(c,system,user,tokens,stream,false);}
+    private static synchronized String run(Context c,String system,String user,int tokens,Stream stream,boolean selection)throws Exception{
         if(!NATIVE_LOADED)throw new IOException("NATIVE_LOAD_FAILED: "+LOAD_ERROR);
         cancelRequested=false;resetNative();long started=android.os.SystemClock.elapsedRealtime();
-        if(stream!=null)stream.stage("Preparando modelo local…");
-        File m=bundled(c);if(cancelRequested)throw new IOException("CANCELLED");
+        if(stream!=null)stream.stage("Preparing embedded model…");
+        File m=bundled(c,stream);if(cancelRequested)throw new IOException("CANCELLED");
         long prepared=android.os.SystemClock.elapsedRealtime();
         String prompt="<|im_start|>system\n"+system+"<|im_end|>\n<|im_start|>user\n"+safe(user,2600)+"<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
         int threads=Math.max(1,Math.min(4,Runtime.getRuntime().availableProcessors()/2));
-        final long[] first={0};if(stream!=null)stream.stage("Processando pergunta…");
-        byte[] bytes=generateNative(m.getAbsolutePath(),prompt,tokens,threads,b->{if(first[0]==0)first[0]=android.os.SystemClock.elapsedRealtime();if(stream!=null){String v=visible(b,false);if(!v.isEmpty())stream.update(v);}});
+        final long[] first={0};if(stream!=null)stream.stage("Evaluating musical context…");
+        byte[] bytes=generateNative(m.getAbsolutePath(),prompt,tokens,threads,selection,b->{if(first[0]==0)first[0]=android.os.SystemClock.elapsedRealtime();if(stream!=null){String v=visible(b,false);if(!v.isEmpty())stream.update(v);}});
         long end=android.os.SystemClock.elapsedRealtime();lastTiming="Preparação: "+(prepared-started)+" ms; primeiro token: "+(first[0]==0?"indisponível":(first[0]-started)+" ms")+"; total: "+(end-started)+" ms; threads: "+threads;
         if(bytes==null)throw new IOException("EMPTY_RESPONSE");
         String text=new String(bytes,java.nio.charset.StandardCharsets.UTF_8).replaceAll("(?s)<think>.*?</think>","").replace("<|im_end|>","").trim();
