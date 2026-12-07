@@ -21,11 +21,13 @@ public class ZeroBleedDSPTest {
   for(int i=0;i<ref.length;i++){ref[i]=(rng.nextFloat()-.5f)*.4f;mic[i+delay]=ref[i]*.5f;}
   ZeroBleedDSP.Result out=ZeroBleedDSP.recover(ref,mic,n,0);for(int i=0;i<n;i++)assertEquals(mic[ZeroBleedDSP.START+out.delay+i],out.vocal[i],1e-6);
  }
- @Test public void overlapSaveMatchesDirectFilter(){
+ @Test public void optimizedRangeMatchesDirectFilter(){
   Random rng=new Random(7);float[] ref=new float[23000];for(int i=0;i<ref.length;i++)ref[i]=(rng.nextFloat()-.5f);
   int[] taps={0,17,48,255,767};double[] coeff={.4,-.1,.07,.2,-.03};
-  float[] result=ZeroBleedDSP.predictRange(ref,500,20000,taps,coeff,()->false);
-  for(int i=0;i<result.length;i++)assertEquals(ZeroBleedDSP.predict(ref,500+i,taps,coeff),result[i],1e-5);
+  for(int start:new int[]{-30,0,500,22000}){
+   float[] result=ZeroBleedDSP.predictRange(ref,start,20000,taps,coeff,()->false);
+   for(int i=0;i<result.length;i++)assertEquals("sample "+(start+i),ZeroBleedDSP.predict(ref,start+i,taps,coeff),result[i],1e-5);
+  }
  }
  @Test public void recoveryCanCancel(){
   float[] x=new float[ZeroBleedDSP.START+ZeroBleedDSP.SR];

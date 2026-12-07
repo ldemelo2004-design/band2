@@ -43,7 +43,7 @@ final class ZeroBleedDSP {
         // Train NLMS twice on calibration, never on the actual vocal performance.
         for(int pass=0;pass<2;pass++){
             double energy=0;
-            for(int i=0;i<trainEnd;i++){if((i&1023)==0&&Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException("Recuperação cancelada");
+            for(int i=0;i<trainEnd;i++){if((i&1023)==0&&(cancelled.getAsBoolean()||Thread.currentThread().isInterrupted()))throw new java.util.concurrent.CancellationException("Recuperação cancelada");
                 double now=sample(ref,i),old=sample(ref,i-TAPS);
                 energy=Math.max(0,energy+now*now-old*old);
                 if(i<TAPS||energy<.0005)continue;
@@ -73,8 +73,8 @@ final class ZeroBleedDSP {
         // A blockwise reference-coherence safety gate prevents subtraction when
         // the measured local echo estimate is inconsistent with the current mic.
         int block=SR/20;double previous=0;float[] estimates=new float[block];
-        // For long takes, FFT overlap-save computes the same calibrated sparse FIR.
-        // Short takes and calibration retain the reference direct convolution.
+        // For long takes, the exact sparse FIR prediction is computed in cancellable blocks.
+        // No unverified FFT approximation is used.
         float[] predictions=reliable&&strength>0&&available>SR*5?predictRange(ref,START+align,available,taps,coeff,cancelled):null;
         for(int from=0;from<available;from+=block){
             int end=Math.min(available,from+block);double xy=0,xx=0,yy=0;
@@ -95,21 +95,19 @@ final class ZeroBleedDSP {
         }
         return new Result(out,lag,erle,corr,clipped/(double)Math.max(1,available),reliable);
     }
+    // Exact sparse FIR. Retain the tested calibration coefficients and alignment.
+    // Avoid the unvalidated FFT path; use bounded direct blocks and cancellation.
     static float[] predictRange(float[] x,int start,int count,int[] taps,double[] coeff,java.util.function.BooleanSupplier cancelled){
-        final int n=4096,overlap=TAPS-1,hop=n-overlap;
-        double[] hr=new double[n],hi=new double[n],re=new double[n],im=new double[n];
-        for(int k=0;k<taps.length;k++)hr[taps[k]]+=coeff[k];
-        MusicFeatures.fft(hr,hi);
+        if(count<0||taps.length!=coeff.length)throw new IllegalArgumentException("Invalid filter");
+        int maxTap=0;for(int tap:taps){if(tap<0||tap>=TAPS)throw new IllegalArgumentException("Invalid tap");maxTap=Math.max(maxTap,tap);}
         float[] result=new float[count];
-        for(int offset=0;offset<count;offset+=hop){
-            if(cancelled.getAsBoolean()||Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException("Recovery cancelled");
-            int origin=start+offset-overlap;
-            for(int i=0;i<n;i++){re[i]=sample(x,origin+i);im[i]=0;}
-            MusicFeatures.fft(re,im);
-            // Inverse FFT via conjugation; output overlap is discarded.
-            for(int i=0;i<n;i++){double r=re[i]*hr[i]-im[i]*hi[i],v=re[i]*hi[i]+im[i]*hr[i];re[i]=r;im[i]=-v;}
-            MusicFeatures.fft(re,im);
-            for(int j=0;j<Math.min(hop,count-offset);j++)result[offset+j]=(float)(re[overlap+j]/n);
+        for(int offset=0;offset<count;offset++){
+            if((offset&1023)==0&&(cancelled.getAsBoolean()||Thread.currentThread().isInterrupted()))throw new java.util.concurrent.CancellationException("Recovery cancelled");
+            int i=start+offset;
+            double sum=0;
+            if(i>=maxTap&&i<x.length){for(int k=0;k<taps.length;k++)sum+=coeff[k]*x[i-taps[k]];}
+            else {for(int k=0;k<taps.length;k++)sum+=coeff[k]*sample(x,i-taps[k]);}
+            result[offset]=(float)sum;
         }
         return result;
     }
