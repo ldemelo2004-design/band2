@@ -1,24 +1,25 @@
-name: BAND2 Artist (ARM64)
+name: BAND2 Redemption — release gates
 on:
   workflow_dispatch:
   push:
     branches: [main]
     paths:
+      - 'app/**'
+      - 'scripts/**'
+      - 'build.gradle'
       - '.github/workflows/ai-full.yml'
-      - 'scripts/build-ai.sh'
-      - 'app/src/main/**'
-      - 'app/build.gradle'
 permissions:
   contents: read
 concurrency:
-  group: band2-ai-full
-  cancel-in-progress: false
+  group: band2-redemption
+  cancel-in-progress: true
 jobs:
-  ai-full:
+  acceptance:
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 45
     env:
-      BAND2_MODEL: artist
+      BAND2_MODEL: full
+      BAND2_ABI: x86_64
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -28,21 +29,63 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Compile local inference and verify embedded model
+      - name: Build exact candidate and verify embedded model
         run: bash scripts/build-ai.sh
-      - name: Assemble AI APK
+      - name: Unit tests and lint
+        run: gradle --no-daemon :app:testDebugUnitTest :app:lintDebug
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          ram-size: 6144M
+          disk-size: 12G
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: gradle --no-daemon :app:connectedDebugAndroidTest
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: BAND2-acceptance-report
+          path: app/build/reports/
+          if-no-files-found: warn
+          retention-days: 7
+  arm64-package:
+    needs: acceptance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      BAND2_MODEL: full
+      BAND2_ABI: arm64-v8a
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build the same model and runtime for ARM64
+        run: bash scripts/build-ai.sh
+      - name: Unit tests, lint and package
         run: gradle --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
-      - name: Verify APK includes actual model and runtime
-        shell: bash
+      - name: Verify signature, embedded model and exact build identity
         run: |
           mkdir -p dist
           cp app/build/outputs/apk/debug/app-debug.apk dist/BAND2.apk
           unzip -l dist/BAND2.apk | grep 'assets/producer.gguf'
           unzip -l dist/BAND2.apk | grep 'lib/arm64-v8a/libband2_llama.so'
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/BAND2.apk
+          printf 'Commit: %s\nModel: Qwen3.5 2B Q4_K_M\nAcceptance: x86_64 emulator passed; physical ARM64 acoustic and performance tests NOT verified.\n' "$GITHUB_SHA" > dist/VALIDATION.txt
           cd dist && sha256sum BAND2.apk > BAND2-Checksums.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: BAND2-Artist
+          name: BAND2-Redemption-Emulator-Validated
           path: dist/
           retention-days: 7

@@ -90,8 +90,7 @@ internal class ArtistViewModel(app: Application): AndroidViewModel(app) {
     fun generate(refine:Boolean=false){
         val a=analysis?:return;val f=features?:return
         if(busy||aiBusy)return
-        val current=plan
-        execute("Creating measured vocal preset…"){
+                execute("Creating measured vocal preset…"){
             val result=withContext(Dispatchers.Default){ArtistEngine.measuredPlan(a,f,bpm,ArtistEngine.defaultChoice(direction,a,f))}
             plan=result;page="Project";persist();status="Measured preset ready — record now or refine with AI."
         }
@@ -157,6 +156,7 @@ internal class ArtistViewModel(app: Application): AndroidViewModel(app) {
         }
         quality=result;mixFile=File(t.directory,"mix.wav");persist();status="Take rendered. Listen and compare before exporting."
     }
+    fun exportDiagnostic(uri:Uri){if(busy||aiBusy)return;val report="BAND2 1.1.0-redemption\nDevice: "+android.os.Build.MODEL+"\nAndroid: "+android.os.Build.VERSION.RELEASE+"\n"+LocalAI.diagnostics(context)+"\nInference timing: "+LocalAI.lastTiming+"\nAudio engine: 22050 Hz mono production; original stereo file retained.\n";execute("Exporting diagnostic…"){withContext(Dispatchers.IO){val out=context.contentResolver.openOutputStream(uri,"w")?:error("Cannot open diagnostic file");out.use{it.write(report.toByteArray())}};status="Diagnostic saved."}}
     fun guideText():String=plan?.let{(if(it.ai)"AI-selected treatment" else "Measured DSP draft")+"\n"+ArtistEngine.guide(it.preset,key,bpm)}?:""
     private suspend fun persist(){val dir=project?:return;val current=plan;val o=JSONObject().put("filename",filename).put("bpm",bpm).put("key",key).put("direction",direction).put("take",takeDir?.name).put("quality",quality)
         if(current!=null){o.put("ai",current.ai);o.put("preset",JSONObject(StudioDSP.json(current.preset)));o.put("coach",current.coaching);o.put("notes",JSONArray(current.notes));o.put("lyrics",current.lyric)}
